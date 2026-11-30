@@ -1,0 +1,1452 @@
+local Players = game:GetService("Players")
+local StarterGui = game:GetService("StarterGui")
+local TeleportService = game:GetService("TeleportService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local LogService = game:GetService("LogService")
+local CoreGui = game:GetService("CoreGui")
+local Stats = game:GetService("Stats")
+
+local LocalPlayer = Players.LocalPlayer
+if not LocalPlayer then
+	Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
+	LocalPlayer = Players.LocalPlayer
+end
+
+local GUI_NAME = "AkariClassicSS_UI"
+local DEFAULT_GRAVITY = workspace.Gravity
+
+local function StopFlyCleanup()
+	if _G.__AkariSS_FlyConn then
+		_G.__AkariSS_FlyConn:Disconnect()
+		_G.__AkariSS_FlyConn = nil
+	end
+	local char = LocalPlayer.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if root then
+		for _, name in ipairs({ "AkariSS_BodyVel", "AkariSS_BodyGyro" }) do
+			local obj = root:FindFirstChild(name)
+			if obj then obj:Destroy() end
+		end
+	end
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if hum then
+		hum.PlatformStand = false
+	end
+end
+
+local function CleanupOld()
+	StopFlyCleanup()
+	workspace.Gravity = DEFAULT_GRAVITY
+
+	for _, container in ipairs({ CoreGui, LocalPlayer:FindFirstChildOfClass("PlayerGui") }) do
+		if container then
+			local old = container:FindFirstChild(GUI_NAME)
+			if old then
+				old:Destroy()
+			end
+		end
+	end
+	if _G.__AkariSS_Connections then
+		for _, conn in ipairs(_G.__AkariSS_Connections) do
+			if typeof(conn) == "RBXScriptConnection" and conn.Connected then
+				conn:Disconnect()
+			end
+		end
+	end
+	_G.__AkariSS_Connections = {}
+end
+
+CleanupOld()
+
+local function TrackConn(conn)
+	table.insert(_G.__AkariSS_Connections, conn)
+	return conn
+end
+
+local function GetThaiDate()
+	local months = {
+		"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+		"Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+	}
+	local ok, t = pcall(os.date, "*t")
+	if ok and type(t) == "table" then
+		return string.format("%d %s %d", t.day or 1, months[t.month] or "Jan", (t.year or 2026) + 543)
+	end
+	return "2569"
+end
+
+local CurrentDate = GetThaiDate()
+
+local Theme = {
+	BgMain      = Color3.fromRGB(14, 14, 17),
+	BgHeader    = Color3.fromRGB(22, 16, 19),
+	BgSidebar   = Color3.fromRGB(18, 17, 21),
+	BgEditor    = Color3.fromRGB(10, 10, 13),
+	BgCard      = Color3.fromRGB(24, 21, 27),
+	BgInput     = Color3.fromRGB(16, 15, 20),
+	AccentRed   = Color3.fromRGB(210, 52, 72),
+	AccentGold  = Color3.fromRGB(235, 165, 55),
+	AccentGreen = Color3.fromRGB(75, 205, 145),
+	TextMain    = Color3.fromRGB(242, 238, 242),
+	TextMuted   = Color3.fromRGB(155, 150, 168),
+	Border      = Color3.fromRGB(62, 34, 44),
+}
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = GUI_NAME
+ScreenGui.ResetOnSpawn = false
+ScreenGui.IgnoreGuiInset = true
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+local parented = false
+pcall(function()
+	ScreenGui.Parent = CoreGui
+	parented = true
+end)
+if not parented then
+	local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 5)
+	if pg then
+		ScreenGui.Parent = pg
+	end
+end
+
+-- ==========================================
+-- ระบบแจ้งเตือนแบบจัดคิวไม่ซ้อนกัน
+-- ==========================================
+local activeNotifs = {}
+
+local function RefreshNotifPositions()
+	local visibleIndex = 0
+	for i = #activeNotifs, 1, -1 do
+		local card = activeNotifs[i]
+		if card and card.Parent then
+			local targetY = -24 - (visibleIndex * 74)
+			TweenService:Create(card, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				Position = UDim2.new(1, -322, 1, targetY)
+			}):Play()
+			visibleIndex += 1
+		else
+			table.remove(activeNotifs, i)
+		end
+	end
+end
+
+local function Notify(titleText, contentText, accentColor, duration)
+	if not ScreenGui or not ScreenGui.Parent then return end
+	accentColor = accentColor or Theme.AccentRed
+	duration = duration or 2.2
+
+	if #activeNotifs >= 4 then
+		local oldest = table.remove(activeNotifs, 1)
+		if oldest and oldest.Parent then
+			oldest:Destroy()
+		end
+	end
+
+	local Card = Instance.new("Frame")
+	Card.Size = UDim2.new(0, 306, 0, 64)
+	Card.Position = UDim2.new(1, 20, 1, -24)
+	Card.BackgroundColor3 = Theme.BgCard
+	Card.BorderSizePixel = 0
+	Card.Parent = ScreenGui
+
+	Instance.new("UICorner", Card).CornerRadius = UDim.new(0, 6)
+	local stroke = Instance.new("UIStroke", Card)
+	stroke.Color = accentColor
+	stroke.Thickness = 1.3
+
+	local Strip = Instance.new("Frame")
+	Strip.Size = UDim2.new(0, 4, 1, -10)
+	Strip.Position = UDim2.new(0, 6, 0, 5)
+	Strip.BackgroundColor3 = accentColor
+	Strip.BorderSizePixel = 0
+	Strip.Parent = Card
+
+	local Title = Instance.new("TextLabel")
+	Title.Size = UDim2.new(1, -22, 0, 20)
+	Title.Position = UDim2.new(0, 16, 0, 6)
+	Title.BackgroundTransparency = 1
+	Title.Text = tostring(titleText)
+	Title.TextColor3 = Theme.TextMain
+	Title.Font = Enum.Font.Code
+	Title.TextSize = 12
+	Title.TextXAlignment = Enum.TextXAlignment.Left
+	Title.Parent = Card
+
+	local Desc = Instance.new("TextLabel")
+	Desc.Size = UDim2.new(1, -22, 0, 30)
+	Desc.Position = UDim2.new(0, 16, 0, 26)
+	Desc.BackgroundTransparency = 1
+	Desc.Text = tostring(contentText)
+	Desc.TextColor3 = Theme.TextMuted
+	Desc.Font = Enum.Font.Gotham
+	Desc.TextSize = 11
+	Desc.TextWrapped = true
+	Desc.TextXAlignment = Enum.TextXAlignment.Left
+	Desc.TextYAlignment = Enum.TextYAlignment.Top
+	Desc.Parent = Card
+
+	table.insert(activeNotifs, Card)
+	RefreshNotifPositions()
+
+	task.delay(duration, function()
+		for idx, item in ipairs(activeNotifs) do
+			if item == Card then
+				table.remove(activeNotifs, idx)
+				break
+			end
+		end
+		if Card and Card.Parent then
+			local outTween = TweenService:Create(Card, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+				Position = UDim2.new(1, 20, Card.Position.Y.Scale, Card.Position.Y.Offset)
+			})
+			outTween:Play()
+			outTween.Completed:Wait()
+			if Card and Card.Parent then
+				Card:Destroy()
+			end
+			RefreshNotifPositions()
+		end
+	end)
+end
+
+-- ==========================================
+-- ฟังก์ชันระบบหลัก
+-- ==========================================
+local function OpenConsole()
+	local ok = pcall(function()
+		StarterGui:SetCore("DevConsoleVisible", true)
+	end)
+	if not ok then
+		Notify("Console", "ไม่สามารถเปิด DevConsole ในสถานะปัจจุบันได้", Theme.AccentGold, 2)
+	end
+end
+
+local isRejoining = false
+local function RejoinServer()
+	if isRejoining then return end
+	isRejoining = true
+	Notify("SERVER-SIDE // REJOIN", "กำลังกลับเข้าเซิร์ฟเวอร์เดิม...", Theme.AccentGold, 1.8)
+	task.wait(0.25)
+
+	local ok, err = pcall(function()
+		if #Players:GetPlayers() <= 1 then
+			TeleportService:Teleport(game.PlaceId, LocalPlayer)
+		else
+			TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
+		end
+	end)
+
+	if not ok then
+		isRejoining = false
+		Notify("Rejoin Failed", tostring(err), Theme.AccentRed, 2.5)
+	end
+end
+
+TrackConn(LocalPlayer.Chatted:Connect(function(msg)
+	local clean = msg:lower():match("^%s*(.-)%s*$")
+	if clean == "/console" then
+		OpenConsole()
+		Notify("Developer Console", "เปิดหน้าต่าง Console แล้ว", Theme.AccentGreen, 1.5)
+	elseif clean == "/rejoin" then
+		RejoinServer()
+	end
+end))
+
+-- ==========================================
+-- หน้าต่างหลักสไตล์ Classic Server Side
+-- ==========================================
+local Main = Instance.new("Frame")
+Main.Name = "Main"
+Main.Size = UDim2.new(0, 660, 0, 410)
+Main.Position = UDim2.new(0.5, -330, 0.5, -205)
+Main.BackgroundColor3 = Theme.BgMain
+Main.BorderSizePixel = 0
+Main.Active = true
+Main.Parent = ScreenGui
+
+Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 8)
+local mainStroke = Instance.new("UIStroke", Main)
+mainStroke.Color = Theme.Border
+mainStroke.Thickness = 1.5
+
+local Header = Instance.new("Frame")
+Header.Size = UDim2.new(1, 0, 0, 40)
+Header.BackgroundColor3 = Theme.BgHeader
+Header.BorderSizePixel = 0
+Header.Parent = Main
+Instance.new("UICorner", Header).CornerRadius = UDim.new(0, 8)
+
+local HeaderFix = Instance.new("Frame")
+HeaderFix.Size = UDim2.new(1, 0, 0, 8)
+HeaderFix.Position = UDim2.new(0, 0, 1, -8)
+HeaderFix.BackgroundColor3 = Theme.BgHeader
+HeaderFix.BorderSizePixel = 0
+HeaderFix.Parent = Header
+
+local HeaderLine = Instance.new("Frame")
+HeaderLine.Size = UDim2.new(1, 0, 0, 1)
+HeaderLine.Position = UDim2.new(0, 0, 1, -1)
+HeaderLine.BackgroundColor3 = Theme.Border
+HeaderLine.BorderSizePixel = 0
+HeaderLine.Parent = Header
+
+local SBadge = Instance.new("TextLabel")
+SBadge.Size = UDim2.new(0, 34, 0, 20)
+SBadge.Position = UDim2.new(0, 12, 0.5, -10)
+SBadge.BackgroundColor3 = Theme.AccentRed
+SBadge.Text = "SS"
+SBadge.TextColor3 = Color3.fromRGB(255, 255, 255)
+SBadge.Font = Enum.Font.Code
+SBadge.TextSize = 12
+SBadge.Parent = Header
+Instance.new("UICorner", SBadge).CornerRadius = UDim.new(0, 4)
+
+local HeaderTitle = Instance.new("TextLabel")
+HeaderTitle.Size = UDim2.new(0, 310, 1, 0)
+HeaderTitle.Position = UDim2.new(0, 54, 0, 0)
+HeaderTitle.BackgroundTransparency = 1
+HeaderTitle.Text = "AKARI // CLASSIC SERVER-SIDE  [" .. CurrentDate .. "]"
+HeaderTitle.TextColor3 = Theme.TextMain
+HeaderTitle.Font = Enum.Font.Code
+HeaderTitle.TextSize = 12
+HeaderTitle.TextXAlignment = Enum.TextXAlignment.Left
+HeaderTitle.Parent = Header
+
+local StatsBadge = Instance.new("TextLabel")
+StatsBadge.Size = UDim2.new(0, 175, 0, 24)
+StatsBadge.Position = UDim2.new(1, -258, 0.5, -12)
+StatsBadge.BackgroundColor3 = Theme.BgEditor
+StatsBadge.Text = "FPS: 60 | PING: 0ms"
+StatsBadge.TextColor3 = Theme.AccentGreen
+StatsBadge.Font = Enum.Font.Code
+StatsBadge.TextSize = 11
+StatsBadge.Parent = Header
+Instance.new("UICorner", StatsBadge).CornerRadius = UDim.new(0, 5)
+local statStroke = Instance.new("UIStroke", StatsBadge)
+statStroke.Color = Theme.Border
+statStroke.Thickness = 1
+
+local function MakeWinBtn(txt, bg, xOff)
+	local b = Instance.new("TextButton")
+	b.Size = UDim2.new(0, 30, 0, 24)
+	b.Position = UDim2.new(1, xOff, 0.5, -12)
+	b.BackgroundColor3 = bg
+	b.Text = txt
+	b.TextColor3 = Color3.fromRGB(255, 255, 255)
+	b.Font = Enum.Font.Code
+	b.TextSize = 14
+	b.AutoButtonColor = true
+	b.Parent = Header
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
+	return b
+end
+
+local MinBtn = MakeWinBtn("-", Color3.fromRGB(45, 40, 52), -72)
+local HideBtn = MakeWinBtn("x", Theme.AccentRed, -36)
+
+local FloatBtn = Instance.new("TextButton")
+FloatBtn.Size = UDim2.new(0, 138, 0, 34)
+FloatBtn.Position = UDim2.new(0, 16, 0.5, -17)
+FloatBtn.BackgroundColor3 = Theme.BgHeader
+FloatBtn.Text = "[SS] Akari Runner"
+FloatBtn.TextColor3 = Theme.TextMain
+FloatBtn.Font = Enum.Font.Code
+FloatBtn.TextSize = 12
+FloatBtn.Visible = false
+FloatBtn.Parent = ScreenGui
+Instance.new("UICorner", FloatBtn).CornerRadius = UDim.new(0, 6)
+local fStroke = Instance.new("UIStroke", FloatBtn)
+fStroke.Color = Theme.AccentRed
+fStroke.Thickness = 1.4
+
+-- ==========================================
+-- Body: Sidebar + Workspace + Tabs
+-- ==========================================
+local Body = Instance.new("Frame")
+Body.Size = UDim2.new(1, 0, 1, -40)
+Body.Position = UDim2.new(0, 0, 0, 40)
+Body.BackgroundTransparency = 1
+Body.Parent = Main
+
+local Sidebar = Instance.new("Frame")
+Sidebar.Size = UDim2.new(0, 152, 1, 0)
+Sidebar.BackgroundColor3 = Theme.BgSidebar
+Sidebar.BorderSizePixel = 0
+Sidebar.Parent = Body
+
+local SideLine = Instance.new("Frame")
+SideLine.Size = UDim2.new(0, 1, 1, 0)
+SideLine.Position = UDim2.new(1, -1, 0, 0)
+SideLine.BackgroundColor3 = Theme.Border
+SideLine.BorderSizePixel = 0
+SideLine.Parent = Sidebar
+
+local Workspace = Instance.new("Frame")
+Workspace.Size = UDim2.new(1, -152, 1, 0)
+Workspace.Position = UDim2.new(0, 152, 0, 0)
+Workspace.BackgroundTransparency = 1
+Workspace.Parent = Body
+
+local ExecutorPage = Instance.new("Frame")
+ExecutorPage.Size = UDim2.new(1, 0, 1, 0)
+ExecutorPage.BackgroundTransparency = 1
+ExecutorPage.Visible = true
+ExecutorPage.Parent = Workspace
+
+local MovementPage = Instance.new("ScrollingFrame")
+MovementPage.Size = UDim2.new(1, -20, 1, -20)
+MovementPage.Position = UDim2.new(0, 10, 0, 10)
+MovementPage.BackgroundTransparency = 1
+MovementPage.ScrollBarThickness = 4
+MovementPage.CanvasSize = UDim2.new(0, 0, 0, 0)
+MovementPage.AutomaticCanvasSize = Enum.AutomaticSize.Y
+MovementPage.Visible = false
+MovementPage.Parent = Workspace
+
+local HubPage = Instance.new("ScrollingFrame")
+HubPage.Size = UDim2.new(1, -20, 1, -20)
+HubPage.Position = UDim2.new(0, 10, 0, 10)
+HubPage.BackgroundTransparency = 1
+HubPage.ScrollBarThickness = 4
+HubPage.CanvasSize = UDim2.new(0, 0, 0, 0)
+HubPage.AutomaticCanvasSize = Enum.AutomaticSize.Y
+HubPage.Visible = false
+HubPage.Parent = Workspace
+
+local ToolsPage = Instance.new("Frame")
+ToolsPage.Size = UDim2.new(1, -20, 1, -20)
+ToolsPage.Position = UDim2.new(0, 10, 0, 10)
+ToolsPage.BackgroundTransparency = 1
+ToolsPage.Visible = false
+ToolsPage.Parent = Workspace
+
+local allPages = { ExecutorPage, MovementPage, HubPage, ToolsPage }
+local navItems = {}
+
+local function MakeNavBtn(prefix, label, yPos, page)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, -16, 0, 32)
+	btn.Position = UDim2.new(0, 8, 0, yPos)
+	btn.BackgroundColor3 = Theme.BgCard
+	btn.Text = string.format(" %s  %s", prefix, label)
+	btn.TextColor3 = Theme.TextMuted
+	btn.Font = Enum.Font.Code
+	btn.TextSize = 12
+	btn.TextXAlignment = Enum.TextXAlignment.Left
+	btn.Parent = Sidebar
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 5)
+
+	btn.MouseButton1Click:Connect(function()
+		for _, p in ipairs(allPages) do
+			p.Visible = (p == page)
+		end
+
+		for _, entry in ipairs(navItems) do
+			local active = (entry.btn == btn)
+			entry.btn.BackgroundColor3 = active and Theme.AccentRed or Theme.BgCard
+			entry.btn.TextColor3 = active and Color3.fromRGB(255, 255, 255) or Theme.TextMuted
+		end
+	end)
+
+	table.insert(navItems, { btn = btn, page = page })
+	return btn
+end
+
+local NavExec = MakeNavBtn(">", "Executor", 12, ExecutorPage)
+local NavMove = MakeNavBtn("~", "Movement", 50, MovementPage)
+local NavHub  = MakeNavBtn("#", "SS Scripts", 88, HubPage)
+local NavTool = MakeNavBtn("*", "Tools", 126, ToolsPage)
+
+NavExec.BackgroundColor3 = Theme.AccentRed
+NavExec.TextColor3 = Color3.fromRGB(255, 255, 255)
+
+local InfoCard = Instance.new("Frame")
+InfoCard.Size = UDim2.new(1, -16, 0, 62)
+InfoCard.Position = UDim2.new(0, 8, 1, -72)
+InfoCard.BackgroundColor3 = Theme.BgCard
+InfoCard.BorderSizePixel = 0
+InfoCard.Parent = Sidebar
+Instance.new("UICorner", InfoCard).CornerRadius = UDim.new(0, 6)
+local infoStroke = Instance.new("UIStroke", InfoCard)
+infoStroke.Color = Theme.Border
+infoStroke.Thickness = 1
+
+local PName = Instance.new("TextLabel")
+PName.Size = UDim2.new(1, -12, 0, 20)
+PName.Position = UDim2.new(0, 8, 0, 6)
+PName.BackgroundTransparency = 1
+PName.Text = LocalPlayer.DisplayName
+PName.TextColor3 = Theme.TextMain
+PName.Font = Enum.Font.GothamBold
+PName.TextSize = 12
+PName.TextXAlignment = Enum.TextXAlignment.Left
+PName.TextTruncate = Enum.TextTruncate.AtEnd
+PName.Parent = InfoCard
+
+local PStatus = Instance.new("TextLabel")
+PStatus.Size = UDim2.new(1, -12, 0, 18)
+PStatus.Position = UDim2.new(0, 8, 0, 28)
+PStatus.BackgroundTransparency = 1
+PStatus.Text = "MODE: CLASSIC SS [READY]"
+PStatus.TextColor3 = Theme.AccentGreen
+PStatus.Font = Enum.Font.Code
+PStatus.TextSize = 10
+PStatus.TextXAlignment = Enum.TextXAlignment.Left
+PStatus.Parent = InfoCard
+
+-- ==========================================
+-- หน้า 1: Classic SS Executor + ระบบเพิ่ม/ลบ Tab
+-- ==========================================
+local TabBar = Instance.new("Frame")
+TabBar.Size = UDim2.new(1, -20, 0, 26)
+TabBar.Position = UDim2.new(0, 10, 0, 8)
+TabBar.BackgroundTransparency = 1
+TabBar.Parent = ExecutorPage
+
+local ScriptTabs = {
+	{ name = "main.lua", code = "-- Classic Server-Side Runner Ready\nprint(\"[SS] Akari Classic Loaded!\")" },
+	{ name = "script2.lua", code = "" }
+}
+local activeTab = 1
+local tabSeq = 2
+
+local EditorBoxWrap = Instance.new("Frame")
+EditorBoxWrap.Size = UDim2.new(1, -20, 0, 162)
+EditorBoxWrap.Position = UDim2.new(0, 10, 0, 38)
+EditorBoxWrap.BackgroundColor3 = Theme.BgEditor
+EditorBoxWrap.BorderSizePixel = 0
+EditorBoxWrap.Parent = ExecutorPage
+Instance.new("UICorner", EditorBoxWrap).CornerRadius = UDim.new(0, 6)
+local edStroke = Instance.new("UIStroke", EditorBoxWrap)
+edStroke.Color = Theme.Border
+edStroke.Thickness = 1.2
+
+local LineNum = Instance.new("TextLabel")
+LineNum.Size = UDim2.new(0, 34, 1, -12)
+LineNum.Position = UDim2.new(0, 4, 0, 6)
+LineNum.BackgroundTransparency = 1
+LineNum.Text = "1"
+LineNum.TextColor3 = Color3.fromRGB(115, 95, 105)
+LineNum.Font = Enum.Font.Code
+LineNum.TextSize = 12
+LineNum.TextYAlignment = Enum.TextYAlignment.Top
+LineNum.Parent = EditorBoxWrap
+
+local CodeBox = Instance.new("TextBox")
+CodeBox.Size = UDim2.new(1, -46, 1, -12)
+CodeBox.Position = UDim2.new(0, 40, 0, 6)
+CodeBox.BackgroundTransparency = 1
+CodeBox.ClearTextOnFocus = false
+CodeBox.MultiLine = true
+CodeBox.TextWrapped = false
+CodeBox.TextXAlignment = Enum.TextXAlignment.Left
+CodeBox.TextYAlignment = Enum.TextYAlignment.Top
+CodeBox.Font = Enum.Font.Code
+CodeBox.TextSize = 12
+CodeBox.Text = ScriptTabs[1].code
+CodeBox.TextColor3 = Theme.TextMain
+CodeBox.PlaceholderText = "-- Write Lua / Luau script here..."
+CodeBox.PlaceholderColor3 = Color3.fromRGB(105, 100, 118)
+CodeBox.Parent = EditorBoxWrap
+
+local function SyncLines()
+	local count = 1
+	for _ in CodeBox.Text:gmatch("\n") do
+		count += 1
+	end
+	local arr = table.create(count)
+	for i = 1, count do
+		arr[i] = tostring(i)
+	end
+	LineNum.Text = table.concat(arr, "\n")
+	if ScriptTabs[activeTab] then
+		ScriptTabs[activeTab].code = CodeBox.Text
+	end
+end
+
+TrackConn(CodeBox:GetPropertyChangedSignal("Text"):Connect(SyncLines))
+
+local RebuildTabs
+RebuildTabs = function()
+	for _, child in ipairs(TabBar:GetChildren()) do
+		child:Destroy()
+	end
+
+	activeTab = math.clamp(activeTab, 1, #ScriptTabs)
+
+	local x = 0
+	for i, tab in ipairs(ScriptTabs) do
+		local isSelected = (i == activeTab)
+		local tabWidth = 92
+
+		local tabWrap = Instance.new("Frame")
+		tabWrap.Size = UDim2.new(0, tabWidth, 1, 0)
+		tabWrap.Position = UDim2.new(0, x, 0, 0)
+		tabWrap.BackgroundColor3 = isSelected and Theme.AccentRed or Theme.BgCard
+		tabWrap.BorderSizePixel = 0
+		tabWrap.Parent = TabBar
+		Instance.new("UICorner", tabWrap).CornerRadius = UDim.new(0, 5)
+
+		local selectBtn = Instance.new("TextButton")
+		selectBtn.Size = UDim2.new(1, -20, 1, 0)
+		selectBtn.Position = UDim2.new(0, 2, 0, 0)
+		selectBtn.BackgroundTransparency = 1
+		selectBtn.Text = tab.name
+		selectBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+		selectBtn.Font = Enum.Font.Code
+		selectBtn.TextSize = 11
+		selectBtn.TextTruncate = Enum.TextTruncate.AtEnd
+		selectBtn.Parent = tabWrap
+
+		selectBtn.MouseButton1Click:Connect(function()
+			if ScriptTabs[activeTab] then
+				ScriptTabs[activeTab].code = CodeBox.Text
+			end
+			activeTab = i
+			CodeBox.Text = ScriptTabs[activeTab].code
+			SyncLines()
+			RebuildTabs()
+		end)
+
+		local closeBtn = Instance.new("TextButton")
+		closeBtn.Size = UDim2.new(0, 16, 0, 16)
+		closeBtn.Position = UDim2.new(1, -18, 0.5, -8)
+		closeBtn.BackgroundColor3 = isSelected and Color3.fromRGB(135, 24, 38) or Color3.fromRGB(36, 32, 42)
+		closeBtn.Text = "x"
+		closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+		closeBtn.Font = Enum.Font.Code
+		closeBtn.TextSize = 11
+		closeBtn.Parent = tabWrap
+		Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 4)
+
+		closeBtn.MouseButton1Click:Connect(function()
+			if #ScriptTabs <= 1 then
+				ScriptTabs[1].name = "main.lua"
+				ScriptTabs[1].code = ""
+				activeTab = 1
+				CodeBox.Text = ""
+				SyncLines()
+				RebuildTabs()
+				Notify("Tab Reset", "รีเซ็ตแท็บสุดท้ายเป็น main.lua แล้ว", Theme.AccentGold, 1.5)
+				return
+			end
+
+			local removedName = ScriptTabs[i].name
+			table.remove(ScriptTabs, i)
+
+			if i < activeTab then
+				activeTab -= 1
+			elseif i == activeTab then
+				activeTab = math.clamp(activeTab, 1, #ScriptTabs)
+			end
+
+			CodeBox.Text = ScriptTabs[activeTab].code
+			SyncLines()
+			RebuildTabs()
+			Notify("Tab Deleted", "ลบแท็บ " .. removedName .. " แล้ว", Theme.AccentGold, 1.5)
+		end)
+
+		x += tabWidth + 6
+	end
+
+	local addBtn = Instance.new("TextButton")
+	addBtn.Size = UDim2.new(0, 26, 1, 0)
+	addBtn.Position = UDim2.new(0, x, 0, 0)
+	addBtn.BackgroundColor3 = Theme.BgCard
+	addBtn.Text = "+"
+	addBtn.TextColor3 = Theme.AccentGold
+	addBtn.Font = Enum.Font.Code
+	addBtn.TextSize = 14
+	addBtn.Parent = TabBar
+	Instance.new("UICorner", addBtn).CornerRadius = UDim.new(0, 5)
+
+	addBtn.MouseButton1Click:Connect(function()
+		if #ScriptTabs >= 5 then
+			Notify("Tab Limit", "รองรับสูงสุด 5 แท็บ", Theme.AccentGold, 1.8)
+			return
+		end
+		if ScriptTabs[activeTab] then
+			ScriptTabs[activeTab].code = CodeBox.Text
+		end
+		tabSeq += 1
+		table.insert(ScriptTabs, { name = "script" .. tabSeq .. ".lua", code = "" })
+		activeTab = #ScriptTabs
+		CodeBox.Text = ""
+		SyncLines()
+		RebuildTabs()
+	end)
+end
+
+RebuildTabs()
+SyncLines()
+
+-- ==========================================
+-- ปุ่มควบคุมการรัน + Console Output
+-- ==========================================
+local ActionRow = Instance.new("Frame")
+ActionRow.Size = UDim2.new(1, -20, 0, 30)
+ActionRow.Position = UDim2.new(0, 10, 0, 206)
+ActionRow.BackgroundTransparency = 1
+ActionRow.Parent = ExecutorPage
+
+local function MakeActionBtn(txt, bg, xPos, width)
+	local b = Instance.new("TextButton")
+	b.Size = UDim2.new(0, width, 1, 0)
+	b.Position = UDim2.new(0, xPos, 0, 0)
+	b.BackgroundColor3 = bg
+	b.Text = txt
+	b.TextColor3 = Color3.fromRGB(255, 255, 255)
+	b.Font = Enum.Font.Code
+	b.TextSize = 11
+	b.Parent = ActionRow
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
+	return b
+end
+
+local BtnExecute = MakeActionBtn("EXECUTE", Theme.AccentRed, 0, 104)
+local BtnClear   = MakeActionBtn("CLEAR", Color3.fromRGB(48, 44, 58), 110, 74)
+local BtnConsole = MakeActionBtn("CONSOLE", Color3.fromRGB(42, 62, 98), 190, 84)
+local BtnRejoin  = MakeActionBtn("REJOIN", Color3.fromRGB(38, 86, 74), 280, 82)
+local BtnClrLog  = MakeActionBtn("CLR LOG", Color3.fromRGB(42, 38, 48), 368, 88)
+
+local OutputScroll = Instance.new("ScrollingFrame")
+OutputScroll.Size = UDim2.new(1, -20, 0, 108)
+OutputScroll.Position = UDim2.new(0, 10, 0, 242)
+OutputScroll.BackgroundColor3 = Theme.BgEditor
+OutputScroll.BorderSizePixel = 0
+OutputScroll.ScrollBarThickness = 4
+OutputScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+OutputScroll.Parent = ExecutorPage
+Instance.new("UICorner", OutputScroll).CornerRadius = UDim.new(0, 6)
+local outStroke = Instance.new("UIStroke", OutputScroll)
+outStroke.Color = Theme.Border
+outStroke.Thickness = 1
+
+local logLayout = Instance.new("UIListLayout", OutputScroll)
+logLayout.Padding = UDim.new(0, 2)
+logLayout.SortOrder = Enum.SortOrder.LayoutOrder
+
+local logCounter = 0
+local function AppendLog(msg, msgType)
+	if not OutputScroll or not OutputScroll.Parent then return end
+	logCounter += 1
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, -12, 0, 16)
+	lbl.AutomaticSize = Enum.AutomaticSize.Y
+	lbl.BackgroundTransparency = 1
+	lbl.Text = string.format("[%s] %s", os.date("%H:%M:%S"), tostring(msg))
+	lbl.Font = Enum.Font.Code
+	lbl.TextSize = 11
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.TextWrapped = true
+	lbl.LayoutOrder = logCounter
+
+	if msgType == Enum.MessageType.MessageError then
+		lbl.TextColor3 = Color3.fromRGB(255, 95, 115)
+	elseif msgType == Enum.MessageType.MessageWarning then
+		lbl.TextColor3 = Theme.AccentGold
+	else
+		lbl.TextColor3 = Color3.fromRGB(190, 215, 240)
+	end
+
+	lbl.Parent = OutputScroll
+	OutputScroll.CanvasSize = UDim2.new(0, 0, 0, logLayout.AbsoluteContentSize.Y + 8)
+	OutputScroll.CanvasPosition = Vector2.new(0, math.max(0, OutputScroll.CanvasSize.Y - OutputScroll.AbsoluteSize.Y))
+end
+
+TrackConn(LogService.MessageOut:Connect(function(message, messageType)
+	local str = tostring(message)
+	if #str > 0 then
+		AppendLog(str, messageType)
+	end
+end))
+
+BtnClrLog.MouseButton1Click:Connect(function()
+	for _, child in ipairs(OutputScroll:GetChildren()) do
+		if child:IsA("TextLabel") then
+			child:Destroy()
+		end
+	end
+	OutputScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+end)
+
+local function RunCode(codeStr)
+	if type(codeStr) ~= "string" or codeStr:match("^%s*$") then
+		Notify("Empty Script", "กรุณาใส่โค้ดก่อนกด EXECUTE", Theme.AccentGold, 1.8)
+		return
+	end
+
+	local cmd = codeStr:lower():match("^%s*(.-)%s*$")
+	if cmd == "/console" then
+		OpenConsole()
+		return
+	elseif cmd == "/rejoin" then
+		RejoinServer()
+		return
+	end
+
+	if type(loadstring) ~= "function" then
+		AppendLog("Error: loadstring is not supported in this environment", Enum.MessageType.MessageError)
+		Notify("Unsupported", "ไม่พบฟังก์ชัน loadstring", Theme.AccentRed, 2.5)
+		return
+	end
+
+	PStatus.Text = "MODE: EXECUTING..."
+	PStatus.TextColor3 = Theme.AccentGold
+
+	task.spawn(function()
+		local fn, loadErr = loadstring(codeStr)
+		if not fn then
+			AppendLog("Compile Error: " .. tostring(loadErr), Enum.MessageType.MessageError)
+			Notify("Compile Error", tostring(loadErr), Theme.AccentRed, 2.8)
+			PStatus.Text = "MODE: CLASSIC SS [ERROR]"
+			PStatus.TextColor3 = Theme.AccentRed
+			return
+		end
+
+		local ok, runErr = pcall(fn)
+		if not ok then
+			AppendLog("Runtime Error: " .. tostring(runErr), Enum.MessageType.MessageError)
+			Notify("Runtime Error", tostring(runErr), Theme.AccentRed, 2.8)
+			PStatus.Text = "MODE: CLASSIC SS [ERROR]"
+			PStatus.TextColor3 = Theme.AccentRed
+		else
+			Notify("Executed", "รันสคริปต์สำเร็จ", Theme.AccentGreen, 1.5)
+			PStatus.Text = "MODE: CLASSIC SS [READY]"
+			PStatus.TextColor3 = Theme.AccentGreen
+		end
+	end)
+end
+
+BtnExecute.MouseButton1Click:Connect(function()
+	RunCode(CodeBox.Text)
+end)
+
+BtnClear.MouseButton1Click:Connect(function()
+	CodeBox.Text = ""
+	if ScriptTabs[activeTab] then
+		ScriptTabs[activeTab].code = ""
+	end
+	SyncLines()
+	Notify("Cleared", "ล้างโค้ดในแท็บนี้แล้ว", Theme.AccentGold, 1.4)
+end)
+
+BtnConsole.MouseButton1Click:Connect(OpenConsole)
+BtnRejoin.MouseButton1Click:Connect(RejoinServer)
+
+-- ==========================================
+-- หน้า 2: Movement (WalkSpeed, Jump, Gravity, Fly, Infinite Jump)
+-- ==========================================
+local moveLayout = Instance.new("UIListLayout", MovementPage)
+moveLayout.Padding = UDim.new(0, 8)
+moveLayout.SortOrder = Enum.SortOrder.LayoutOrder
+
+local currentWalkSpeed = 16
+local currentJumpPower = 50
+local currentJumpHeight = 7.2
+local currentGravity = DEFAULT_GRAVITY
+local currentFlySpeed = 50
+local flyEnabled = false
+local infJumpEnabled = false
+
+local function GetHumanoid()
+	local char = LocalPlayer.Character
+	return char and char:FindFirstChildOfClass("Humanoid")
+end
+
+local function ApplyWalkSpeed(val)
+	currentWalkSpeed = math.clamp(val, 0, 500)
+	local hum = GetHumanoid()
+	if hum then
+		hum.WalkSpeed = currentWalkSpeed
+	end
+end
+
+local function ApplyJump(val)
+	local hum = GetHumanoid()
+	if hum then
+		if hum.UseJumpPower then
+			currentJumpPower = math.clamp(val, 0, 500)
+			hum.JumpPower = currentJumpPower
+		else
+			currentJumpHeight = math.clamp(val, 0, 200)
+			hum.JumpHeight = currentJumpHeight
+		end
+	end
+end
+
+local function ApplyGravity(val)
+	currentGravity = math.clamp(val, 0, 500)
+	workspace.Gravity = currentGravity
+end
+
+local function SetFlyState(state)
+	flyEnabled = state
+	StopFlyCleanup()
+
+	if not flyEnabled then
+		Notify("Fly Mode", "ปิดโหมดบินแล้ว", Theme.AccentGold, 1.5)
+		return
+	end
+
+	local char = LocalPlayer.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not root or not hum then
+		flyEnabled = false
+		Notify("Fly Error", "ไม่พบตัวละครหรือ HumanoidRootPart", Theme.AccentRed, 2)
+		return
+	end
+
+	hum.PlatformStand = true
+
+	local bv = Instance.new("BodyVelocity")
+	bv.Name = "AkariSS_BodyVel"
+	bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+	bv.Velocity = Vector3.zero
+	bv.Parent = root
+
+	local bg = Instance.new("BodyGyro")
+	bg.Name = "AkariSS_BodyGyro"
+	bg.MaxTorque = Vector3.new(1e5, 1e5, 1e5)
+	bg.P = 1e4
+	bg.CFrame = root.CFrame
+	bg.Parent = root
+
+	_G.__AkariSS_FlyConn = RunService.RenderStepped:Connect(function()
+		if not flyEnabled or not root.Parent or not bv.Parent or not bg.Parent then
+			StopFlyCleanup()
+			return
+		end
+
+		local cam = workspace.CurrentCamera
+		local moveDir = Vector3.zero
+		if cam then
+			if UserInputService:IsKeyDown(Enum.KeyCode.W) then moveDir += cam.CFrame.LookVector end
+			if UserInputService:IsKeyDown(Enum.KeyCode.S) then moveDir -= cam.CFrame.LookVector end
+			if UserInputService:IsKeyDown(Enum.KeyCode.A) then moveDir -= cam.CFrame.RightVector end
+			if UserInputService:IsKeyDown(Enum.KeyCode.D) then moveDir += cam.CFrame.RightVector end
+			if UserInputService:IsKeyDown(Enum.KeyCode.Space) or UserInputService:IsKeyDown(Enum.KeyCode.E) then
+				moveDir += Vector3.new(0, 1, 0)
+			end
+			if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.Q) then
+				moveDir -= Vector3.new(0, 1, 0)
+			end
+		end
+
+		if moveDir.Magnitude > 0 then
+			bv.Velocity = moveDir.Unit * currentFlySpeed
+		else
+			bv.Velocity = Vector3.zero
+		end
+
+		if cam then
+			bg.CFrame = CFrame.lookAt(root.Position, root.Position + cam.CFrame.LookVector)
+		end
+	end)
+
+	Notify("Fly Mode", string.format("เปิดโหมดบิน (Speed: %d)", currentFlySpeed), Theme.AccentGreen, 1.8)
+end
+
+-- Helper สร้างการ์ดปรับค่าแบบ Slider + ช่องพิมพ์ตัวเลข + ปุ่ม Reset
+local function MakeSliderCard(order, titleText, subText, minVal, maxVal, defaultVal, stepVal, onChanged)
+	local Card = Instance.new("Frame")
+	Card.Size = UDim2.new(1, -6, 0, 74)
+	Card.BackgroundColor3 = Theme.BgCard
+	Card.BorderSizePixel = 0
+	Card.LayoutOrder = order
+	Card.Parent = MovementPage
+	Instance.new("UICorner", Card).CornerRadius = UDim.new(0, 6)
+	local stroke = Instance.new("UIStroke", Card)
+	stroke.Color = Theme.Border
+	stroke.Thickness = 1
+
+	local Title = Instance.new("TextLabel")
+	Title.Size = UDim2.new(0.62, 0, 0, 20)
+	Title.Position = UDim2.new(0, 12, 0, 6)
+	Title.BackgroundTransparency = 1
+	Title.Text = titleText
+	Title.TextColor3 = Theme.TextMain
+	Title.Font = Enum.Font.Code
+	Title.TextSize = 12
+	Title.TextXAlignment = Enum.TextXAlignment.Left
+	Title.Parent = Card
+
+	local Sub = Instance.new("TextLabel")
+	Sub.Size = UDim2.new(0.62, 0, 0, 16)
+	Sub.Position = UDim2.new(0, 12, 0, 24)
+	Sub.BackgroundTransparency = 1
+	Sub.Text = subText
+	Sub.TextColor3 = Theme.TextMuted
+	Sub.Font = Enum.Font.Gotham
+	Sub.TextSize = 10
+	Sub.TextXAlignment = Enum.TextXAlignment.Left
+	Sub.Parent = Card
+
+	local NumBox = Instance.new("TextBox")
+	NumBox.Size = UDim2.new(0, 68, 0, 24)
+	NumBox.Position = UDim2.new(1, -138, 0, 8)
+	NumBox.BackgroundColor3 = Theme.BgInput
+	NumBox.Text = tostring(defaultVal)
+	NumBox.TextColor3 = Theme.AccentGold
+	NumBox.Font = Enum.Font.Code
+	NumBox.TextSize = 11
+	NumBox.ClearTextOnFocus = false
+	NumBox.Parent = Card
+	Instance.new("UICorner", NumBox).CornerRadius = UDim.new(0, 4)
+	local nbStroke = Instance.new("UIStroke", NumBox)
+	nbStroke.Color = Theme.Border
+	nbStroke.Thickness = 1
+
+	local ResetBtn = Instance.new("TextButton")
+	ResetBtn.Size = UDim2.new(0, 52, 0, 24)
+	ResetBtn.Position = UDim2.new(1, -64, 0, 8)
+	ResetBtn.BackgroundColor3 = Color3.fromRGB(48, 44, 58)
+	ResetBtn.Text = "RESET"
+	ResetBtn.TextColor3 = Theme.TextMain
+	ResetBtn.Font = Enum.Font.Code
+	ResetBtn.TextSize = 10
+	ResetBtn.Parent = Card
+	Instance.new("UICorner", ResetBtn).CornerRadius = UDim.new(0, 4)
+
+	local Track = Instance.new("Frame")
+	Track.Size = UDim2.new(1, -24, 0, 8)
+	Track.Position = UDim2.new(0, 12, 1, -20)
+	Track.BackgroundColor3 = Theme.BgEditor
+	Track.BorderSizePixel = 0
+	Track.Parent = Card
+	Instance.new("UICorner", Track).CornerRadius = UDim.new(1, 0)
+
+	local Fill = Instance.new("Frame")
+	Fill.Size = UDim2.new(0, 0, 1, 0)
+	Fill.BackgroundColor3 = Theme.AccentRed
+	Fill.BorderSizePixel = 0
+	Fill.Parent = Track
+	Instance.new("UICorner", Fill).CornerRadius = UDim.new(1, 0)
+
+	local Knob = Instance.new("TextButton")
+	Knob.Size = UDim2.new(0, 14, 0, 14)
+	Knob.Position = UDim2.new(0, -7, 0.5, -7)
+	Knob.BackgroundColor3 = Theme.TextMain
+	Knob.Text = ""
+	Knob.Parent = Track
+	Instance.new("UICorner", Knob).CornerRadius = UDim.new(1, 0)
+
+	local function RoundStep(v)
+		if stepVal and stepVal > 0 then
+			return math.floor((v / stepVal) + 0.5) * stepVal
+		end
+		return math.floor(v * 10 + 0.5) / 10
+	end
+
+	local function SetValue(v, fireCallback)
+		local clamped = math.clamp(RoundStep(v), minVal, maxVal)
+		local alpha = (maxVal > minVal) and ((clamped - minVal) / (maxVal - minVal)) or 0
+		Fill.Size = UDim2.new(alpha, 0, 1, 0)
+		Knob.Position = UDim2.new(alpha, -7, 0.5, -7)
+		NumBox.Text = (stepVal >= 1) and tostring(math.floor(clamped)) or string.format("%.1f", clamped)
+		if fireCallback and onChanged then
+			onChanged(clamped)
+		end
+	end
+
+	local sliding = false
+	local function UpdateFromX(inputX)
+		local absPos = Track.AbsolutePosition.X
+		local absSize = math.max(1, Track.AbsoluteSize.X)
+		local alpha = math.clamp((inputX - absPos) / absSize, 0, 1)
+		SetValue(minVal + alpha * (maxVal - minVal), true)
+	end
+
+	Track.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			sliding = true
+			UpdateFromX(input.Position.X)
+		end
+	end)
+
+	Knob.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			sliding = true
+		end
+	end)
+
+	TrackConn(UserInputService.InputChanged:Connect(function(input)
+		if sliding and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			UpdateFromX(input.Position.X)
+		end
+	end))
+
+	TrackConn(UserInputService.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			sliding = false
+		end
+	end))
+
+	NumBox.FocusLost:Connect(function()
+		local parsed = tonumber(NumBox.Text)
+		if parsed then
+			SetValue(parsed, true)
+		else
+			SetValue(defaultVal, false)
+		end
+	end)
+
+	ResetBtn.MouseButton1Click:Connect(function()
+		SetValue(defaultVal, true)
+	end)
+
+	SetValue(defaultVal, false)
+	return SetValue
+end
+
+local function MakeToggleCard(order, titleText, subText, onToggle)
+	local Card = Instance.new("Frame")
+	Card.Size = UDim2.new(1, -6, 0, 56)
+	Card.BackgroundColor3 = Theme.BgCard
+	Card.BorderSizePixel = 0
+	Card.LayoutOrder = order
+	Card.Parent = MovementPage
+	Instance.new("UICorner", Card).CornerRadius = UDim.new(0, 6)
+	local stroke = Instance.new("UIStroke", Card)
+	stroke.Color = Theme.Border
+	stroke.Thickness = 1
+
+	local Title = Instance.new("TextLabel")
+	Title.Size = UDim2.new(1, -110, 0, 20)
+	Title.Position = UDim2.new(0, 12, 0, 8)
+	Title.BackgroundTransparency = 1
+	Title.Text = titleText
+	Title.TextColor3 = Theme.TextMain
+	Title.Font = Enum.Font.Code
+	Title.TextSize = 12
+	Title.TextXAlignment = Enum.TextXAlignment.Left
+	Title.Parent = Card
+
+	local Sub = Instance.new("TextLabel")
+	Sub.Size = UDim2.new(1, -110, 0, 18)
+	Sub.Position = UDim2.new(0, 12, 0, 28)
+	Sub.BackgroundTransparency = 1
+	Sub.Text = subText
+	Sub.TextColor3 = Theme.TextMuted
+	Sub.Font = Enum.Font.Gotham
+	Sub.TextSize = 11
+	Sub.TextXAlignment = Enum.TextXAlignment.Left
+	Sub.Parent = Card
+
+	local state = false
+	local ToggleBtn = Instance.new("TextButton")
+	ToggleBtn.Size = UDim2.new(0, 82, 0, 28)
+	ToggleBtn.Position = UDim2.new(1, -94, 0.5, -14)
+	ToggleBtn.BackgroundColor3 = Color3.fromRGB(48, 44, 58)
+	ToggleBtn.Text = "OFF"
+	ToggleBtn.TextColor3 = Theme.TextMuted
+	ToggleBtn.Font = Enum.Font.Code
+	ToggleBtn.TextSize = 11
+	ToggleBtn.Parent = Card
+	Instance.new("UICorner", ToggleBtn).CornerRadius = UDim.new(0, 5)
+
+	local function SetVisual(newState)
+		state = newState
+		ToggleBtn.Text = state and "ON" or "OFF"
+		ToggleBtn.BackgroundColor3 = state and Theme.AccentGreen or Color3.fromRGB(48, 44, 58)
+		ToggleBtn.TextColor3 = state and Color3.fromRGB(15, 18, 16) or Theme.TextMuted
+	end
+
+	ToggleBtn.MouseButton1Click:Connect(function()
+		SetVisual(not state)
+		if onToggle then
+			onToggle(state)
+		end
+	end)
+
+	return SetVisual
+end
+
+MakeSliderCard(1, "Walk Speed", "ปรับความเร็วในการเดิน (ค่าปกติ: 16)", 0, 200, 16, 1, function(v)
+	ApplyWalkSpeed(v)
+end)
+
+MakeSliderCard(2, "Jump Power / Height", "ปรับความสูงในการกระโดด (ค่าปกติ: 50)", 0, 250, 50, 1, function(v)
+	ApplyJump(v)
+end)
+
+MakeSliderCard(3, "Gravity", "ปรับแรงโน้มถ่วงของโลก (ค่าปกติ: 196.2)", 0, 350, DEFAULT_GRAVITY, 0.2, function(v)
+	ApplyGravity(v)
+end)
+
+MakeSliderCard(4, "Fly Speed", "ปรับความเร็วตอนเปิดโหมดบิน (WASD + Space/Ctrl)", 10, 200, 50, 1, function(v)
+	currentFlySpeed = v
+end)
+
+MakeToggleCard(5, "Fly Mode", "บินอิสระตามทิศทางกล้อง (W/A/S/D, Space/E ขึ้น, Ctrl/Q ลง)", function(state)
+	SetFlyState(state)
+end)
+
+local SetInfJumpVisual = MakeToggleCard(6, "Infinite Jump", "กระโดดซ้ำกลางอากาศได้ไม่จำกัดครั้ง", function(state)
+	infJumpEnabled = state
+	Notify("Infinite Jump", state and "เปิดใช้งาน Infinite Jump แล้ว" or "ปิดใช้งาน Infinite Jump แล้ว", state and Theme.AccentGreen or Theme.AccentGold, 1.6)
+end)
+
+TrackConn(UserInputService.JumpRequest:Connect(function()
+	if not infJumpEnabled then return end
+	local hum = GetHumanoid()
+	if hum and hum.Health > 0 then
+		hum:ChangeState(Enum.HumanoidStateType.Jumping)
+	end
+end))
+
+TrackConn(LocalPlayer.CharacterAdded:Connect(function(char)
+	StopFlyCleanup()
+	flyEnabled = false
+	task.wait(0.2)
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if hum then
+		if currentWalkSpeed ~= 16 then
+			hum.WalkSpeed = currentWalkSpeed
+		end
+		if currentJumpPower ~= 50 or currentJumpHeight ~= 7.2 then
+			ApplyJump(hum.UseJumpPower and currentJumpPower or currentJumpHeight)
+		end
+	end
+	if infJumpEnabled and SetInfJumpVisual then
+		SetInfJumpVisual(true)
+	end
+end))
+
+-- ==========================================
+-- หน้า 3: SS Scripts
+-- ==========================================
+local hubList = Instance.new("UIListLayout", HubPage)
+hubList.Padding = UDim.new(0, 8)
+hubList.SortOrder = Enum.SortOrder.LayoutOrder
+
+local ssScripts = {
+	{
+		title = "WalkSpeed Boost (32)",
+		desc = "เพิ่มความเร็วเดินของตัวละครเป็น 32 อย่างปลอดภัย",
+		action = function()
+			ApplyWalkSpeed(32)
+			Notify("WalkSpeed", "ตั้งค่า WalkSpeed = 32 แล้ว", Theme.AccentGreen, 1.8)
+		end
+	},
+	{
+		title = "Reset Movement Defaults",
+		desc = "คืนค่า WalkSpeed (16), Jump (50) และ Gravity ปกติ",
+		action = function()
+			ApplyWalkSpeed(16)
+			ApplyJump(50)
+			ApplyGravity(DEFAULT_GRAVITY)
+			if flyEnabled then SetFlyState(false) end
+			Notify("Reset", "คืนค่าการเคลื่อนไหวทั้งหมดเป็นค่าเริ่มต้นแล้ว", Theme.AccentGold, 1.8)
+		end
+	},
+	{
+		title = "JumpPower Boost (75)",
+		desc = "เพิ่มความสูงในการกระโดด (รองรับทั้ง JumpPower และ JumpHeight)",
+		action = function()
+			ApplyJump(75)
+			Notify("Jump Boost", "ปรับค่าการกระโดดเรียบร้อย", Theme.AccentGreen, 1.8)
+		end
+	},
+	{
+		title = "Copy Position (X, Y, Z)",
+		desc = "คัดลอกพิกัดปัจจุบันของตัวละครลง Clipboard",
+		action = function()
+			local char = LocalPlayer.Character
+			local root = char and char:FindFirstChild("HumanoidRootPart")
+			if not root then
+				Notify("Position", "ไม่พบ HumanoidRootPart", Theme.AccentRed, 2)
+				return
+			end
+			local p = root.Position
+			local coords = string.format("%.1f, %.1f, %.1f", p.X, p.Y, p.Z)
+			if type(setclipboard) == "function" then
+				setclipboard(coords)
+				Notify("Copied", coords, Theme.AccentGreen, 2)
+			else
+				AppendLog("Position: " .. coords, Enum.MessageType.MessageInfo)
+				Notify("Clipboard Unavailable", "ส่งพิกัดไปที่ Log แทนแล้ว", Theme.AccentGold, 2.2)
+			end
+		end
+	}
+}
+
+for idx, item in ipairs(ssScripts) do
+	local Card = Instance.new("Frame")
+	Card.Size = UDim2.new(1, -6, 0, 60)
+	Card.BackgroundColor3 = Theme.BgCard
+	Card.BorderSizePixel = 0
+	Card.LayoutOrder = idx
+	Card.Parent = HubPage
+	Instance.new("UICorner", Card).CornerRadius = UDim.new(0, 6)
+	local cStroke = Instance.new("UIStroke", Card)
+	cStroke.Color = Theme.Border
+	cStroke.Thickness = 1
+
+	local t = Instance.new("TextLabel")
+	t.Size = UDim2.new(1, -108, 0, 20)
+	t.Position = UDim2.new(0, 12, 0, 8)
+	t.BackgroundTransparency = 1
+	t.Text = item.title
+	t.TextColor3 = Theme.TextMain
+	t.Font = Enum.Font.Code
+	t.TextSize = 12
+	t.TextXAlignment = Enum.TextXAlignment.Left
+	t.Parent = Card
+
+	local d = Instance.new("TextLabel")
+	d.Size = UDim2.new(1, -108, 0, 20)
+	d.Position = UDim2.new(0, 12, 0, 30)
+	d.BackgroundTransparency = 1
+	d.Text = item.desc
+	d.TextColor3 = Theme.TextMuted
+	d.Font = Enum.Font.Gotham
+	d.TextSize = 11
+	d.TextXAlignment = Enum.TextXAlignment.Left
+	d.Parent = Card
+
+	local runBtn = Instance.new("TextButton")
+	runBtn.Size = UDim2.new(0, 82, 0, 28)
+	runBtn.Position = UDim2.new(1, -94, 0.5, -14)
+	runBtn.BackgroundColor3 = Theme.AccentRed
+	runBtn.Text = "RUN"
+	runBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	runBtn.Font = Enum.Font.Code
+	runBtn.TextSize = 11
+	runBtn.Parent = Card
+	Instance.new("UICorner", runBtn).CornerRadius = UDim.new(0, 5)
+
+	runBtn.MouseButton1Click:Connect(item.action)
+end
+
+-- ==========================================
+-- หน้า 4: Tools
+-- ==========================================
+local ToolDesc = Instance.new("TextLabel")
+ToolDesc.Size = UDim2.new(1, 0, 0, 26)
+ToolDesc.BackgroundTransparency = 1
+ToolDesc.Text = "เครื่องมือจัดการเซิร์ฟเวอร์และหน้าต่าง (กดปุ่ม G เพื่อซ่อน/เปิด UI)"
+ToolDesc.TextColor3 = Theme.TextMain
+ToolDesc.Font = Enum.Font.GothamBold
+ToolDesc.TextSize = 12
+ToolDesc.TextXAlignment = Enum.TextXAlignment.Left
+ToolDesc.Parent = ToolsPage
+
+local ToolConsole = MakeActionBtn("OPEN CONSOLE", Color3.fromRGB(42, 62, 98), 0, 136)
+ToolConsole.Parent = ToolsPage
+ToolConsole.Position = UDim2.new(0, 0, 0, 38)
+ToolConsole.Size = UDim2.new(0, 136, 0, 34)
+ToolConsole.MouseButton1Click:Connect(OpenConsole)
+
+local ToolRejoin = MakeActionBtn("REJOIN SERVER", Color3.fromRGB(38, 86, 74), 146, 136)
+ToolRejoin.Parent = ToolsPage
+ToolRejoin.Position = UDim2.new(0, 146, 0, 38)
+ToolRejoin.Size = UDim2.new(0, 136, 0, 34)
+ToolRejoin.MouseButton1Click:Connect(RejoinServer)
+
+local ToolPlaceInfo = Instance.new("TextLabel")
+ToolPlaceInfo.Size = UDim2.new(1, 0, 0, 64)
+ToolPlaceInfo.Position = UDim2.new(0, 0, 0, 86)
+ToolPlaceInfo.BackgroundColor3 = Theme.BgCard
+ToolPlaceInfo.Text = string.format("  PlaceId: %d\n  JobId: %s", game.PlaceId, game.JobId ~= "" and game.JobId or "Studio / Local")
+ToolPlaceInfo.TextColor3 = Theme.TextMuted
+ToolPlaceInfo.Font = Enum.Font.Code
+ToolPlaceInfo.TextSize = 11
+ToolPlaceInfo.TextXAlignment = Enum.TextXAlignment.Left
+ToolPlaceInfo.Parent = ToolsPage
+Instance.new("UICorner", ToolPlaceInfo).CornerRadius = UDim.new(0, 6)
+
+-- ==========================================
+-- อัปเดต FPS / Ping + ลาก/ย่อ/ซ่อน
+-- ==========================================
+local function GetPingMs()
+	local ms = 0
+	pcall(function()
+		local net = Stats:FindFirstChild("Network")
+		local item = net and net:FindFirstChild("ServerStatsItem")
+		local pingStat = item and item:FindFirstChild("Data Ping")
+		if pingStat then
+			ms = math.floor(pingStat:GetValue())
+		elseif LocalPlayer then
+			ms = math.floor(LocalPlayer:GetNetworkPing() * 1000)
+		end
+	end)
+	return math.max(0, ms)
+end
+
+local acc = 0
+local frames = 0
+TrackConn(RunService.RenderStepped:Connect(function(dt)
+	if not StatsBadge or not StatsBadge.Parent then return end
+	acc += dt
+	frames += 1
+	if acc >= 0.5 then
+		local fps = math.floor(frames / acc + 0.5)
+		StatsBadge.Text = string.format("FPS: %d | PING: %dms", fps, GetPingMs())
+		acc = 0
+		frames = 0
+	end
+end))
+
+local minimized = false
+MinBtn.MouseButton1Click:Connect(function()
+	minimized = not minimized
+	Body.Visible = not minimized
+	Main.Size = minimized and UDim2.new(0, 660, 0, 40) or UDim2.new(0, 660, 0, 410)
+	MinBtn.Text = minimized and "+" or "-"
+end)
+
+local function SetVisible(vis)
+	Main.Visible = vis
+	FloatBtn.Visible = not vis
+end
+
+HideBtn.MouseButton1Click:Connect(function()
+	SetVisible(false)
+end)
+
+FloatBtn.MouseButton1Click:Connect(function()
+	SetVisible(true)
+end)
+
+TrackConn(UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if gameProcessed then return end
+	if input.KeyCode == Enum.KeyCode.G then
+		SetVisible(not Main.Visible)
+	end
+end))
+
+local dragging = false
+local dragStart = Vector2.zero
+local startPos = Main.Position
+
+TrackConn(Header.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = true
+		dragStart = input.Position
+		startPos = Main.Position
+	end
+end))
+
+TrackConn(UserInputService.InputChanged:Connect(function(input)
+	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		local delta = input.Position - dragStart
+		Main.Position = UDim2.new(
+			startPos.X.Scale,
+			startPos.X.Offset + delta.X,
+			startPos.Y.Scale,
+			startPos.Y.Offset + delta.Y
+		)
+	end
+end))
+
+TrackConn(UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = false
+	end
+end))
