@@ -48,11 +48,30 @@ if LocalPlayer then
    end)
 end
 
+local function GetThaiDate()
+    local monthsThai = {
+        "January", "February", "March", "April",
+        "May", "June", "July", "August",
+        "September", "October", "November", "December"
+    }
+    
+    local time = os.date("*t")
+    local day = time.day
+    local month = monthsThai[time.month]
+    local year = time.year + 543
+    
+    return day .. " " .. month .. " " .. year
+end
+
+local CurrentDate = GetThaiDate()
+
 local Window = Rayfield:CreateWindow({
-   Name = "   |   Akari Hub   |    Executer Script    |",
+   Name = "   |   Akari Hub   |   Executor   |   (  " .. CurrentDate .. "  )   |" ,
    Icon = "webhook",
-   LoadingTitle = "   Akari Hub  Executer   ",
+   LoadingTitle = "   Akari Hub  Executor   ",
+
    LoadingSubtitle = "",
+   
    ShowText = " 🌑 ",
    Theme = "Amethyst",
    ToggleUIKeybind = "G",
@@ -61,9 +80,23 @@ local Window = Rayfield:CreateWindow({
    ConfigurationSaving = {
       Enabled = true,
       FolderName = nil,
-      FileName = "Akari"
+      FileName = "akari"
    },
-   KeySystem = false
+   Discord = {
+      Enabled = false,
+      Invite = "noinvitelink",
+      RememberJoins = true
+   },
+   KeySystem = false,
+   KeySettings = {
+      Title = "Get Keys System Akari Hub",
+      Subtitle = "Gave Keys Form Site In Input",
+      Note = "The Akari Hub Have So Power Script",
+      FileName = "",
+      SaveKey = false,
+      GrabKeyFromSite = false,
+      Key = {"AKARI-02JK1I9-PO5JI1", "AKARI-MNBVCX-ZLKJHGF-DSAPOI"}
+   }
 })
 
 local ExecuteTab = Window:CreateTab("||   - Executer Script", "play")
