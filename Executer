@@ -1,12 +1,60 @@
 local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
+local StarterGui = game:GetService("StarterGui")
+local Players = game:GetService("Players")
+local TeleportService = game:GetService("TeleportService")
+
+local LocalPlayer = Players.LocalPlayer
+
+-- ฟังก์ชันสำหรับเปิด Developer Console
+local function OpenConsole()
+   pcall(function()
+      StarterGui:SetCore("DevConsoleVisible", true)
+   end)
+end
+
+-- ฟังก์ชันสำหรับ Rejoin กลับเข้าเซิร์ฟเวอร์เดิม
+local function RejoinServer()
+   if not LocalPlayer then return end
+   
+   Rayfield:Notify({
+               Title =   "[ 🔄 ]  Rejoining Succes",
+               Content = "[ ✅ ]  Rejoining Succes Game",
+               Duration = 1,
+               Image = "rotate-ccw",
+            })
+
+   task.wait(0.3)
+
+   pcall(function()
+      if #Players:GetPlayers() <= 1 then
+         LocalPlayer:Kick("\nRejoining...")
+         task.wait()
+         TeleportService:Teleport(game.PlaceId, LocalPlayer)
+      else
+         TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
+      end
+   end)
+end
+
+-- รองรับการพิมพ์ /console และ /rejoin ในแชทของเกม
+if LocalPlayer then
+   LocalPlayer.Chatted:Connect(function(msg)
+      local cleanMsg = msg:lower():match("^%s*(.-)%s*$")
+      if cleanMsg == "/console" then
+         OpenConsole()
+      elseif cleanMsg == "/rejoin" then
+         RejoinServer()
+      end
+   end)
+end
 
 local Window = Rayfield:CreateWindow({
-   Name = "   |   Akari Hub   |    Executer Script    |" ,
+   Name = "   |   Akari Hub   |    Executer Script    |",
    Icon = "webhook",
    LoadingTitle = "   Akari Hub  Executer   ",
    LoadingSubtitle = "",
    ShowText = " 🌑 ",
-   Theme = "Default",
+   Theme = "Amethyst",
    ToggleUIKeybind = "G",
    DisableRayfieldPrompts = true,
    DisableBuildWarnings = true,
@@ -18,64 +66,91 @@ local Window = Rayfield:CreateWindow({
    KeySystem = false
 })
 
-local ExecuteTab = Window:CreateTab("||   - Executer Script", "play") -- Title, Image
+local ExecuteTab = Window:CreateTab("||   - Executer Script", "play")
 
-local Divider = ExecuteTab:CreateDivider()
+ExecuteTab:CreateDivider()
 ExecuteTab:CreateSection("Paste Your Script Here")
-local Divider = ExecuteTab:CreateDivider()
+ExecuteTab:CreateDivider()
 
--- ตัวแปรเก็บโค้ดที่ผู้ใช้พิมพ์
 local CurrentScript = ""
+
+-- ฟังก์ชันกลางสำหรับรันโค้ดหรือคำสั่ง (ใช้ร่วมกันระหว่างกด Enter ใน Input และกดปุ่ม ▶️)
+local function ExecuteScript(scriptCode)
+   if not scriptCode or scriptCode == "" or scriptCode:match("^%s*$") then
+      Rayfield:Notify({
+         Title = "Error Execute Script ⚠️",
+         Content = "Please enter the code before pressing Execute!",
+         Duration = 1,
+         Image = "play",
+      })
+      return
+   end
+
+   local cleanCmd = scriptCode:lower():match("^%s*(.-)%s*$")
+
+   -- ตรวจสอบคำสั่ง /console
+   if cleanCmd == "/console" then
+      OpenConsole()
+      Rayfield:Notify({
+         Title = "Developer Console",
+         Content = "Opened Roblox Console (/console).",
+         Duration = 1.5,
+         Image = "terminal",
+      })
+      return
+   end
+
+   -- ตรวจสอบคำสั่ง /rejoin
+   if cleanCmd == "/rejoin" then
+      RejoinServer()
+      return
+   end
+
+   -- รันโค้ดแบบปลอดภัย
+   task.spawn(function()
+      local success, errorMsg = pcall(function()
+         loadstring(scriptCode)()
+      end)
+
+      if not success then
+         Rayfield:Notify({
+            Title = "Execution Error ⚠️",
+            Content = tostring(errorMsg),
+            Duration = 3,
+            Image = "alert-triangle",
+         })
+      end
+   end)
+end
 
 local Input = ExecuteTab:CreateInput({
    Name = "Code Script Anything Input",
    PlaceholderText = "✏️  100 % UNC Executed",
-   RemoveTextAfterFocusLost = false,  -- เก็บข้อความไว้หลังออกโฟกัส
+   RemoveTextAfterFocusLost = false,
    Callback = function(Text)
-      CurrentScript = Text  -- อัปเดตค่าทุกครั้งที่ข้อความเปลี่ยน
+      CurrentScript = Text
+      if Text and Text ~= "" and not Text:match("^%s*$") then
+         ExecuteScript(Text)
+      end
    end
 })
 
-local Divider = ExecuteTab:CreateDivider()
+ExecuteTab:CreateDivider()
 
+-- ปุ่ม Execute
 ExecuteTab:CreateButton({
    Name = "                                                                      ▶️",
    Callback = function()
-      local scriptCode = CurrentScript
-      
-      if scriptCode == "" or scriptCode:match("^%s*$") then
-         Rayfield:Notify({
-            Title = "Error Execute Script ⚠️",
-            Content = "Please enter the code before pressing Execute!",
-            Duration = 1,
-            Image = "play",
-         })
-         return
-      end
-      
-      
-      
-      -- รันโค้ดแบบปลอดภัย
-      task.spawn(function()
-         local success, errorMsg = pcall(function()
-            loadstring(scriptCode)()
-         end)
-         
-         if success then
-            
-         else
-            
-         end
-      end)
+      ExecuteScript(CurrentScript)
    end,
 })
 
--- ปุ่ม Clear (ใหม่!)
+-- ปุ่ม Clear
 ExecuteTab:CreateButton({
    Name = "                                                                      ❌",
    Callback = function()
-      CurrentScript = ""           -- ล้างตัวแปร
-      Input:Set("")                 -- ล้างข้อความในช่อง Input (Rayfield มี method Set สำหรับ Input)
+      CurrentScript = ""
+      Input:Set("")
       
       Rayfield:Notify({
          Title = "Cleared Script",
@@ -86,9 +161,8 @@ ExecuteTab:CreateButton({
    end,
 })
 
-local Divider = ExecuteTab:CreateDivider()
+ExecuteTab:CreateDivider()
 
--- ข้อความเสริม
 ExecuteTab:CreateParagraph({
    Title = "Advice",
    Content = "• Paste your Lua code here.\n• Press CLEAR to clear the field before starting again.\n• If you encounter an error, please refer to the message above."
