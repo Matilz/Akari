@@ -1,12 +1,12 @@
 local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
 
 local Window = Rayfield:CreateWindow({
-   Name = "   |   Akari Hub   |    UNC Test Executer    |" ,
+   Name = "   |   Akari Hub   |    UNC Test Executer    |",
    Icon = "webhook",
    LoadingTitle = "   Akari Hub  UNC - SUNC   ",
    LoadingSubtitle = "",
    ShowText = " 🌑 ",
-   Theme = "Default",
+   Theme = "Amethyst",
    ToggleUIKeybind = "G",
    DisableRayfieldPrompts = true,
    DisableBuildWarnings = true,
@@ -18,9 +18,78 @@ local Window = Rayfield:CreateWindow({
    KeySystem = false
 })
 
--- Tab UNC (เดิม)
+-- ==========================================
+-- ฟังก์ชันตรวจจับ Executor ที่กำลังรัน
+-- ==========================================
+local function detectExecutor()
+   local execName, execVersion = nil, nil
+
+   -- 1. ลองเรียก identifyexecutor()
+   if type(identifyexecutor) == "function" then
+      local ok, name, ver = pcall(identifyexecutor)
+      if ok and type(name) == "string" and name ~= "" then
+         execName = name
+         if ver ~= nil and tostring(ver) ~= "" then
+            execVersion = tostring(ver)
+         end
+      end
+   end
+
+   -- 2. ลองเรียก getexecutorname()
+   if not execName and type(getexecutorname) == "function" then
+      local ok, name, ver = pcall(getexecutorname)
+      if ok and type(name) == "string" and name ~= "" then
+         execName = name
+         if ver ~= nil and tostring(ver) ~= "" then
+            execVersion = tostring(ver)
+         end
+      end
+   end
+
+   -- 3. Fallback เช็ก Global เฉพาะของตัวรัน
+   if not execName then
+      local knownGlobals = {
+         { name = "Synapse", check = function() return syn ~= nil or is_synapse_function ~= nil end },
+         { name = "Script-Ware", check = function() return SWEXTERNAL ~= nil or is_scriptware_closure ~= nil end },
+         { name = "Krnl", check = function() return KRNL_LOADED ~= nil or krnl ~= nil end },
+         { name = "Fluxus", check = function() return FLUXUS_LOADED ~= nil or fluxus ~= nil end },
+         { name = "Delta", check = function() return delta ~= nil or DELTA_LOADED ~= nil end },
+         { name = "Arceus X", check = function() return Arceus ~= nil or ARCEUS_LOADED ~= nil end },
+         { name = "Solara", check = function() return solara ~= nil end },
+         { name = "Wave", check = function() return wave ~= nil or WAVE_LOADED ~= nil end },
+         { name = "AWP", check = function() return awp ~= nil end },
+      }
+
+      for _, item in ipairs(knownGlobals) do
+         local ok, matched = pcall(item.check)
+         if ok and matched then
+            execName = item.name
+            break
+         end
+      end
+   end
+
+   if not execName then
+      execName = "Unknown Executor"
+   end
+
+   if execVersion then
+      return execName .. " (" .. execVersion .. ")"
+   end
+   return execName
+end
+
+local currentExecutor = detectExecutor()
+
+-- ==========================================
+-- Tab UNC
+-- ==========================================
 local TabUNC = Window:CreateTab("||   - Unc Test Executer", "app-window-mac")
-local Divider = TabUNC:CreateDivider()
+TabUNC:CreateDivider()
+
+local UNCExecutorLabel = TabUNC:CreateLabel(
+   '<font color="rgb(180, 110, 255)"><b>Executor: ' .. currentExecutor .. '</b></font>'
+)
 
 local UNCResultLabel = TabUNC:CreateLabel(
    '<font color="rgb(138, 43, 179)"><b> --- </b></font>'
@@ -39,45 +108,70 @@ local dots = {"", ".", "..", "..."}
 
 local function performUNCTest()
    local success, total = 0, 0
-   
-   local uncFunctions = {
-      getrawmetatable, setreadonly, make_readonly, isreadonly,
-      getrenv, getgc, getreg, gethui,
-      hookfunction, hookmetamethod, newcclosure,
-      firesignal, getconnections, getconnectionstate,
-      cloneref, cache.invalidate, cache.iscached,
-      decompile, getupvalue, setupvalue, getupvalues,
-      getconstants, getconstant, getprotos, getproto,
-      is_synapse_function, isexecutorclosure, checkcaller,
+
+   local uncChecks = {
+      function() return getrawmetatable ~= nil end,
+      function() return setreadonly ~= nil end,
+      function() return make_readonly ~= nil end,
+      function() return isreadonly ~= nil end,
+      function() return getrenv ~= nil end,
+      function() return getgc ~= nil end,
+      function() return getreg ~= nil end,
+      function() return gethui ~= nil end,
+      function() return hookfunction ~= nil end,
+      function() return hookmetamethod ~= nil end,
+      function() return newcclosure ~= nil end,
+      function() return firesignal ~= nil end,
+      function() return getconnections ~= nil end,
+      function() return getconnectionstate ~= nil end,
+      function() return cloneref ~= nil end,
+      function() return cache ~= nil and cache.invalidate ~= nil end,
+      function() return cache ~= nil and cache.iscached ~= nil end,
+      function() return decompile ~= nil end,
+      function() return getupvalue ~= nil end,
+      function() return setupvalue ~= nil end,
+      function() return getupvalues ~= nil end,
+      function() return getconstants ~= nil end,
+      function() return getconstant ~= nil end,
+      function() return getprotos ~= nil end,
+      function() return getproto ~= nil end,
+      function() return is_synapse_function ~= nil end,
+      function() return isexecutorclosure ~= nil end,
+      function() return checkcaller ~= nil end,
    }
-   
-   for _, func in ipairs(uncFunctions) do
+
+   for _, checkFn in ipairs(uncChecks) do
       total = total + 1
-      local s = pcall(function() return func ~= nil and (type(func) == "function" or type(func) == "table") end)
-      if s then success = success + 1 end
+      local ok, passed = pcall(checkFn)
+      if ok and passed then
+         success = success + 1
+      end
    end
-   
+
    return math.floor((success / total) * 100 + 0.5)
 end
 
 local function showUNCResult(percent)
+   currentExecutor = detectExecutor()
+   UNCExecutorLabel:Set('<font color="rgb(180, 110, 255)"><b>Executor: ' .. currentExecutor .. '</b></font>')
+
    local colorCode = percent >= 95 and "rgb(0, 255, 100)" or
                      percent >= 85 and "rgb(50, 255, 150)" or
                      percent >= 70 and "rgb(255, 220, 0)" or
                      "rgb(255, 70, 70)"
-   
+
    UNCResultLabel:Set('<font color="' .. colorCode .. '"><b>Your Unc Test Executer:  ' .. percent .. ' %</b></font>')
-   
+
    local statusText = percent >= 95 and "Unc Test Executer Rate:  100 %" or
                       percent >= 85 and "Unc Test Executer Rate:  85 %" or
                       percent >= 70 and "Unc Test Executer Rate:  70 %" or
                       "Your Executer Unc Test:  0 %"
    local statusColor = percent >= 95 and "rgb(0,255,100)" or percent >= 85 and "rgb(255,215,0)" or percent >= 70 and "rgb(255,215,0)" or "rgb(255,80,80)"
-   
-   UNCStatusLabel:Set('<font color="'..statusColor..'"><b>' .. statusText .. '</b></font>')
-   
+
+   UNCStatusLabel:Set('<font color="' .. statusColor .. '"><b>' .. statusText .. '</b></font>')
+
    UNCDetectLabel:Set(percent >= 92 and '<font color="rgb(0,255,120)"><b>Undetected Executer  100 %</b></font>' or '<font color="rgb(255,80,80)"><b>Detected Executer  100 %</b></font>')
-   
+
    task.delay(7, function()
       UNCResultLabel:Set('<font color="rgb(138, 43, 179)"><b> --- </b></font>')
       UNCStatusLabel:Set('<font color="rgb(138, 43, 179)"><b> --- </b></font>')
@@ -90,14 +184,14 @@ TabUNC:CreateButton({
    Callback = function()
       if isTestingUNC then return end
       isTestingUNC = true
-      
+
       local dotIndex = 1
       local conn = game:GetService("RunService").Heartbeat:Connect(function()
          if not isTestingUNC then conn:Disconnect() return end
          UNCStatusLabel:Set("Checking Unc" .. dots[dotIndex])
          dotIndex = (dotIndex % #dots) + 1
       end)
-      
+
       task.spawn(function()
          local percent = performUNCTest()
          isTestingUNC = false
@@ -107,9 +201,8 @@ TabUNC:CreateButton({
    end,
 })
 
-local Divider = TabUNC:CreateDivider()
+TabUNC:CreateDivider()
 
--- สร้าง Label ด้วยสีเขียวตั้งแต่แรก
 local RejoinCountdownLabel = TabUNC:CreateLabel(
    '<font color="rgb(138, 43, 179)"><b> --- </b></font>'
 )
@@ -122,37 +215,32 @@ TabUNC:CreateButton({
    Name = "                                                                      🕰️",
    Callback = function()
       local countdown = 5
-      
-      spawn(function()
+
+      task.spawn(function()
          while countdown > 0 do
-            -- ระหว่าง countdown ใช้สีเหลืองเตือน
             RejoinCountdownLabel:Set(
                '<font color="rgb(255, 215, 0)"><b>Wait Rejoin  (  ' .. countdown .. '  )</b></font>'
             )
             task.wait(1)
             countdown = countdown - 1
          end
-        
-         -- ตอนรีจอยจริง เปลี่ยนเป็นสีเขียวสด
+
          RejoinCountdownLabel:Set(
             '<font color="rgb(0, 255, 120)"><b>Rejoining Now</b></font>'
          )
          task.wait(0.7)
-         
-         -- รีจอย
+
          local success, err = pcall(function()
             local ts = game:GetService("TeleportService")
             local p = game:GetService("Players").LocalPlayer
             ts:TeleportToPlaceInstance(game.PlaceId, game.JobId, p)
          end)
-         
+
          if not success then
-            -- ถ้าล้มเหลว เปลี่ยนเป็นสีแดง
             RejoinCountdownLabel:Set(
                '<font color="rgb(255, 80, 80)"><b>Rejoin Failed: ' .. tostring(err) .. '</b></font>'
             )
             task.delay(5, function()
-               -- กลับไปสีเขียวเดิมหลัง 5 วินาที
                RejoinCountdownLabel:Set(
                   '<font color="rgb(0, 255, 100)"><b>🕰️ Ready to Rejoin</b></font>'
                )
@@ -165,7 +253,6 @@ TabUNC:CreateButton({
 TabUNC:CreateButton({
    Name = "                                                                      🧭",
    Callback = function()
-      -- อัปเดต Label เป็นสีเหลือง - เริ่มทำงาน
       ServerHopStatusLabel:Set(
          '<font color="rgb(255, 215, 0)"><b>Looking For Check Server</b></font>'
       )
@@ -174,9 +261,7 @@ TabUNC:CreateButton({
       local AllIDs = {}
       local foundAnything = ""
       local actualHour = os.date("!*t").hour
-      local Deleted = false
 
-      -- โหลดไฟล์เก่า
       local File = pcall(function()
          AllIDs = game:GetService('HttpService'):JSONDecode(readfile("NotSameServers.json"))
       end)
@@ -200,7 +285,7 @@ TabUNC:CreateButton({
          end
 
          local num = 0
-         for i, v in pairs(Site.data) do
+         for _, v in pairs(Site.data) do
             local Possible = true
             ID = tostring(v.id)
 
@@ -224,52 +309,61 @@ TabUNC:CreateButton({
 
                if Possible then
                   table.insert(AllIDs, ID)
-                  wait()
+                  task.wait()
                   pcall(function()
                      writefile("NotSameServers.json", game:GetService('HttpService'):JSONEncode(AllIDs))
-                     wait()
+                     task.wait()
                      game:GetService("TeleportService"):TeleportToPlaceInstance(PlaceID, ID, game.Players.LocalPlayer)
                   end)
-                  
-                  -- ถ้าเทเลพอร์ตสำเร็จ (ถึงตรงนี้ถือว่าสำเร็จก่อนโดนเตะ)
+
                   ServerHopStatusLabel:Set(
                      '<font color="rgb(0, 255, 100)"><b>Sever Hop Random Map Finish</b></font>'
                   )
-                  
-                  wait(4)
-                  return -- หยุดลูปถ้าพบแล้ว
+
+                  task.wait(4)
+                  return
                end
             end
          end
       end
 
       local function Teleport()
-         while wait() do
+         while task.wait() do
             pcall(function()
                TPReturner()
                if foundAnything ~= "" then
                   TPReturner()
                end
             end)
-            
-            -- ถ้ายังไม่พบหลังจากพยายามหลายรอบ
-            wait(2)
+
+            task.wait(2)
             ServerHopStatusLabel:Set(
                '<font color="rgb(255, 70, 70)"><b>No New Servers Are Available Right Now... Please Rry Again.</b></font>'
             )
          end
       end
 
-      -- เริ่มกระบวนการ Hop
       task.spawn(Teleport)
    end,
 })
 
-local Divider = TabUNC:CreateDivider()
+TabUNC:CreateParagraph({
+   Title = "Additional Information",
+   Content = "• Executor: " .. currentExecutor .. "\n• The Higher The percentage, the more scripts it supports.\n• Testing can be repeated.\n• Good executors in 2026 typically achieve 92-100%."
+})
 
--- Tab sUNC (ใหม่!)
+TabUNC:CreateLabel("Press Execute And Watch The Progress Bar... Show Us Who Got 100 %")
+TabUNC:CreateDivider()
+
+-- ==========================================
+-- Tab sUNC
+-- ==========================================
 local TabSUNC = Window:CreateTab("||   - Sunc Test Executer", "app-window-mac")
-local Divider = TabSUNC:CreateDivider()
+TabSUNC:CreateDivider()
+
+local sUNCExecutorLabel = TabSUNC:CreateLabel(
+   '<font color="rgb(180, 110, 255)"><b>Executor: ' .. currentExecutor .. '</b></font>'
+)
 
 local sUNCResultLabel = TabSUNC:CreateLabel(
    '<font color="rgb(138, 43, 179)"><b> --- </b></font>'
@@ -287,54 +381,65 @@ local isTestingSUNC = false
 
 local function performsUNCTest()
    local success, total = 0, 0
-   
-   -- ตัวอย่างการเช็ค sUNC แบบทำงานจริง (เพิ่มเติมตาม trend 2026)
+
    local suncTests = {
-      function() -- hookfunction ทำงานจริง
+      function()
+         if type(hookfunction) ~= "function" then return false end
          local original = warn
-         local hooked = hookfunction(warn, function(...) return original("hooked!") end)
-         return hooked == original
+         local hooked = hookfunction(warn, function(...) return original(...) end)
+         pcall(hookfunction, warn, original)
+         return hooked ~= nil
       end,
-      function() -- newcclosure สร้าง closure ใหม่จริง
+      function()
+         if type(newcclosure) ~= "function" then return false end
          local f = newcclosure(function() return 1 end)
-         return type(f) == "function" and iscclosure(f) == false
+         return type(f) == "function" and (type(iscclosure) ~= "function" or iscclosure(f) == true)
       end,
-      function() -- getrawmetatable ใช้ได้จริง
+      function()
+         if type(getrawmetatable) ~= "function" then return false end
          local mt = getrawmetatable(game)
          return type(mt) == "table" and rawget(mt, "__index") ~= nil
       end,
-      function() return firesignal ~= nil end, -- พื้นฐานแต่เช็คเพิ่ม
-      function() return getconnections ~= nil end,
-      -- เพิ่มได้อีกตามต้องการ (sUNC จริงมี 50+ tests แต่ที่นี่เวอร์ชันง่าย)
+      function()
+         return type(firesignal) == "function"
+      end,
+      function()
+         return type(getconnections) == "function"
+      end,
    }
-   
+
    for _, test in ipairs(suncTests) do
       total = total + 1
-      local ok = pcall(test)
-      if ok then success = success + 1 end
+      local ok, passed = pcall(test)
+      if ok and passed then
+         success = success + 1
+      end
    end
-   
+
    return math.floor((success / total) * 100 + 0.5)
 end
 
 local function showSUNCResult(percent)
+   currentExecutor = detectExecutor()
+   sUNCExecutorLabel:Set('<font color="rgb(180, 110, 255)"><b>Executor: ' .. currentExecutor .. '</b></font>')
+
    local colorCode = percent >= 95 and "rgb(0, 255, 100)" or
                      percent >= 85 and "rgb(50, 255, 150)" or
                      percent >= 70 and "rgb(255, 220, 0)" or
                      "rgb(255, 70, 70)"
-   
+
    sUNCResultLabel:Set('<font color="' .. colorCode .. '"><b>Your Sunc Test Executer:  ' .. percent .. ' %</b></font>')
-   
+
    local statusText = percent >= 95 and "Sunc Test Executer Rate:  100 %" or
                       percent >= 85 and "Sunc Test Executer Rate:  85 %" or
                       percent >= 70 and "Sunc Test Executer Rate:  70 %" or
                       "Your Executer Sunc Test:  0 %"
    local statusColor = percent >= 95 and "rgb(0,255,100)" or percent >= 85 and "rgb(0,220,255)" or percent >= 70 and "rgb(255,215,0)" or "rgb(255,80,80)"
-   
-   sUNCStatusLabel:Set('<font color="'..statusColor..'"><b>' .. statusText .. '</b></font>')
-   
+
+   sUNCStatusLabel:Set('<font color="' .. statusColor .. '"><b>' .. statusText .. '</b></font>')
+
    sUNCDetectLabel:Set(percent >= 95 and '<font color="rgb(0,255,120)"><b>Undetected Executer  100 %</b></font>' or '<font color="rgb(255,80,80)"><b>Detected Executer  100 %</b></font>')
-   
+
    task.delay(7, function()
       sUNCResultLabel:Set('<font color="rgb(138, 43, 179)"><b> --- </b></font>')
       sUNCStatusLabel:Set('<font color="rgb(138, 43, 179)"><b> --- </b></font>')
@@ -347,14 +452,14 @@ TabSUNC:CreateButton({
    Callback = function()
       if isTestingSUNC then return end
       isTestingSUNC = true
-      
+
       local dotIndex = 1
       local conn = game:GetService("RunService").Heartbeat:Connect(function()
          if not isTestingSUNC then conn:Disconnect() return end
          sUNCStatusLabel:Set("Checking sUNC" .. dots[dotIndex])
          dotIndex = (dotIndex % #dots) + 1
       end)
-      
+
       task.spawn(function()
          local percent = performsUNCTest()
          isTestingSUNC = false
@@ -364,14 +469,13 @@ TabSUNC:CreateButton({
    end,
 })
 
-local Divider = TabSUNC:CreateDivider()
+TabSUNC:CreateDivider()
 
--- สร้าง Label ด้วยสีเขียวตั้งแต่แรก
-local RejoinCountdownLabel = TabSUNC:CreateLabel(
+local sUNCRejoinCountdownLabel = TabSUNC:CreateLabel(
    '<font color="rgb(138, 43, 179)"><b> --- </b></font>'
 )
 
-local ServerHopStatusLabel = TabSUNC:CreateLabel(
+local sUNCServerHopStatusLabel = TabSUNC:CreateLabel(
    '<font color="rgb(138, 43, 179)"><b> --- </b></font>'
 )
 
@@ -379,38 +483,33 @@ TabSUNC:CreateButton({
    Name = "                                                                      🕰️",
    Callback = function()
       local countdown = 5
-      
-      spawn(function()
+
+      task.spawn(function()
          while countdown > 0 do
-            -- ระหว่าง countdown ใช้สีเหลืองเตือน
-            RejoinCountdownLabel:Set(
+            sUNCRejoinCountdownLabel:Set(
                '<font color="rgb(255, 215, 0)"><b>Wait Rejoin  (  ' .. countdown .. '  )</b></font>'
             )
             task.wait(1)
             countdown = countdown - 1
          end
-        
-         -- ตอนรีจอยจริง เปลี่ยนเป็นสีเขียวสด
-         RejoinCountdownLabel:Set(
+
+         sUNCRejoinCountdownLabel:Set(
             '<font color="rgb(0, 255, 120)"><b>Rejoining Now</b></font>'
          )
          task.wait(0.7)
-         
-         -- รีจอย
+
          local success, err = pcall(function()
             local ts = game:GetService("TeleportService")
             local p = game:GetService("Players").LocalPlayer
             ts:TeleportToPlaceInstance(game.PlaceId, game.JobId, p)
          end)
-         
+
          if not success then
-            -- ถ้าล้มเหลว เปลี่ยนเป็นสีแดง
-            RejoinCountdownLabel:Set(
+            sUNCRejoinCountdownLabel:Set(
                '<font color="rgb(255, 80, 80)"><b>Rejoin Failed: ' .. tostring(err) .. '</b></font>'
             )
             task.delay(5, function()
-               -- กลับไปสีเขียวเดิมหลัง 5 วินาที
-               RejoinCountdownLabel:Set(
+               sUNCRejoinCountdownLabel:Set(
                   '<font color="rgb(0, 255, 100)"><b>🕰️ Ready to Rejoin</b></font>'
                )
             end)
@@ -422,8 +521,7 @@ TabSUNC:CreateButton({
 TabSUNC:CreateButton({
    Name = "                                                                      🧭",
    Callback = function()
-      -- อัปเดต Label เป็นสีเหลือง - เริ่มทำงาน
-      ServerHopStatusLabel:Set(
+      sUNCServerHopStatusLabel:Set(
          '<font color="rgb(255, 215, 0)"><b>Looking For Check Server</b></font>'
       )
 
@@ -431,9 +529,7 @@ TabSUNC:CreateButton({
       local AllIDs = {}
       local foundAnything = ""
       local actualHour = os.date("!*t").hour
-      local Deleted = false
 
-      -- โหลดไฟล์เก่า
       local File = pcall(function()
          AllIDs = game:GetService('HttpService'):JSONDecode(readfile("NotSameServers.json"))
       end)
@@ -457,7 +553,7 @@ TabSUNC:CreateButton({
          end
 
          local num = 0
-         for i, v in pairs(Site.data) do
+         for _, v in pairs(Site.data) do
             local Possible = true
             ID = tostring(v.id)
 
@@ -481,65 +577,310 @@ TabSUNC:CreateButton({
 
                if Possible then
                   table.insert(AllIDs, ID)
-                  wait()
+                  task.wait()
                   pcall(function()
                      writefile("NotSameServers.json", game:GetService('HttpService'):JSONEncode(AllIDs))
-                     wait()
+                     task.wait()
                      game:GetService("TeleportService"):TeleportToPlaceInstance(PlaceID, ID, game.Players.LocalPlayer)
                   end)
-                  
-                  -- ถ้าเทเลพอร์ตสำเร็จ (ถึงตรงนี้ถือว่าสำเร็จก่อนโดนเตะ)
-                  ServerHopStatusLabel:Set(
+
+                  sUNCServerHopStatusLabel:Set(
                      '<font color="rgb(0, 255, 100)"><b>Sever Hop Random Map Finish</b></font>'
                   )
-                  
-                  wait(4)
-                  return -- หยุดลูปถ้าพบแล้ว
+
+                  task.wait(4)
+                  return
                end
             end
          end
       end
 
       local function Teleport()
-         while wait() do
+         while task.wait() do
             pcall(function()
                TPReturner()
                if foundAnything ~= "" then
                   TPReturner()
                end
             end)
-            
-            -- ถ้ายังไม่พบหลังจากพยายามหลายรอบ
-            wait(2)
-            ServerHopStatusLabel:Set(
+
+            task.wait(2)
+            sUNCServerHopStatusLabel:Set(
                '<font color="rgb(255, 70, 70)"><b>No New Servers Are Available Right Now... Please Rry Again.</b></font>'
             )
          end
       end
 
-      -- เริ่มกระบวนการ Hop
       task.spawn(Teleport)
    end,
 })
 
--- ข้อความเสริม
-TabUNC:CreateParagraph({
-   Title = "Additional Information",
-   Content = "• The Higher The percentage, the more scripts it supports.\n• Testing can be repeated.\n• Good executors in 2026 typically achieve 92-100%."
-})
-
-TabUNC:CreateLabel("Press Execute And Watch The Progress Bar... Show Us Who Got 100 %")
-
-local Divider = TabUNC:CreateDivider()
-
-local Divider = TabSUNC:CreateDivider()
-
--- ข้อความเสริม
 TabSUNC:CreateParagraph({
    Title = "Additional Information",
-   Content = "• The Higher The percentage, the more scripts it supports.\n• Testing can be repeated.\n• Good executors in 2026 typically achieve 92-100%."
+   Content = "• Executor: " .. currentExecutor .. "\n• The Higher The percentage, the more scripts it supports.\n• Testing can be repeated.\n• Good executors in 2026 typically achieve 92-100%."
 })
 
 TabSUNC:CreateLabel("Press Execute And Watch The Progress Bar... Show Us Who Got 100 %")
+TabSUNC:CreateDivider()-- ==========================================
+-- Tab The Executor Safe Or Not
+-- ==========================================
+local TabSafe = Window:CreateTab("||   - The Executor Safe Or Not", "shield-check")
+TabSafe:CreateDivider()
 
-local Divider = TabSUNC:CreateDivider()
+local SafeExecutorLabel = TabSafe:CreateLabel(
+   '<font color="rgb(180, 110, 255)"><b>Executor: ' .. currentExecutor .. '</b></font>'
+)
+
+local SafeResultLabel = TabSafe:CreateLabel(
+   '<font color="rgb(138, 43, 179)"><b> --- </b></font>'
+)
+
+local SafeStatusLabel = TabSafe:CreateLabel(
+   '<font color="rgb(138, 43, 179)"><b> --- </b></font>'
+)
+
+local SafeDetailLabel = TabSafe:CreateLabel(
+   '<font color="rgb(138, 43, 179)"><b> --- </b></font>'
+)
+
+local isCheckingSafe = false
+
+local function evaluateExecutorSafety()
+   local execName = detectExecutor()
+   currentExecutor = execName
+
+   local riskScore = 0
+   local supportedCount = 0
+
+   local riskyApis = {
+      function() return type(hookfunction) == "function" end,
+      function() return type(hookmetamethod) == "function" end,
+      function() return type(getrawmetatable) == "function" end,
+      function() return type(setreadonly) == "function" end,
+      function() return type(getconnections) == "function" end,
+      function() return type(firesignal) == "function" end,
+      function() return type(getgc) == "function" end,
+      function() return type(newcclosure) == "function" end,
+   }
+
+   for _, checkFn in ipairs(riskyApis) do
+      local ok, enabled = pcall(checkFn)
+      if ok and enabled then
+         supportedCount = supportedCount + 1
+         riskScore = riskScore + 12
+      end
+   end
+
+   local lowerName = string.lower(execName)
+   if string.find(lowerName, "unknown") then
+      riskScore = riskScore + 15
+   end
+
+   if riskScore > 100 then
+      riskScore = 100
+   end
+
+   return execName, supportedCount, #riskyApis, riskScore
+end
+
+local function showSafetyResult(execName, supportedCount, totalApis, riskScore)
+   SafeExecutorLabel:Set('<font color="rgb(180, 110, 255)"><b>Executor: ' .. execName .. '</b></font>')
+
+   local safePercent = math.max(0, 100 - riskScore)
+
+   if safePercent >= 60 then
+      SafeResultLabel:Set('<font color="rgb(0, 255, 120)"><b>Safety Score:  ' .. safePercent .. ' %  (Relatively Safe)</b></font>')
+      SafeStatusLabel:Set('<font color="rgb(0, 255, 100)"><b>Status: Low Exposure Risk</b></font>')
+      SafeDetailLabel:Set('<font color="rgb(120, 255, 160)"><b>Active Hook/Debug APIs: ' .. supportedCount .. '/' .. totalApis .. '</b></font>')
+   elseif safePercent >= 30 then
+      SafeResultLabel:Set('<font color="rgb(255, 215, 0)"><b>Safety Score:  ' .. safePercent .. ' %  (Moderate Risk)</b></font>')
+      SafeStatusLabel:Set('<font color="rgb(255, 215, 0)"><b>Status: Medium Detection Risk</b></font>')
+      SafeDetailLabel:Set('<font color="rgb(255, 225, 100)"><b>Active Hook/Debug APIs: ' .. supportedCount .. '/' .. totalApis .. '</b></font>')
+   else
+      SafeResultLabel:Set('<font color="rgb(255, 80, 80)"><b>Safety Score:  ' .. safePercent .. ' %  (High Risk)</b></font>')
+      SafeStatusLabel:Set('<font color="rgb(255, 80, 80)"><b>Status: High Detection / Ban Risk</b></font>')
+      SafeDetailLabel:Set('<font color="rgb(255, 120, 120)"><b>Active Hook/Debug APIs: ' .. supportedCount .. '/' .. totalApis .. '</b></font>')
+   end
+
+   task.delay(8, function()
+      SafeResultLabel:Set('<font color="rgb(138, 43, 179)"><b> --- </b></font>')
+      SafeStatusLabel:Set('<font color="rgb(138, 43, 179)"><b> --- </b></font>')
+      SafeDetailLabel:Set('<font color="rgb(138, 43, 179)"><b> --- </b></font>')
+   end)
+end
+
+TabSafe:CreateButton({
+   Name = "                                                                      ▶️",
+   Callback = function()
+      if isCheckingSafe then return end
+      isCheckingSafe = true
+
+      local dotIndex = 1
+      local conn = game:GetService("RunService").Heartbeat:Connect(function()
+         if not isCheckingSafe then conn:Disconnect() return end
+         SafeStatusLabel:Set("Checking Executor Safety" .. dots[dotIndex])
+         dotIndex = (dotIndex % #dots) + 1
+      end)
+
+      task.spawn(function()
+         local execName, supportedCount, totalApis, riskScore = evaluateExecutorSafety()
+         isCheckingSafe = false
+         conn:Disconnect()
+         showSafetyResult(execName, supportedCount, totalApis, riskScore)
+      end)
+   end,
+})
+
+TabSafe:CreateDivider()
+
+local SafeRejoinCountdownLabel = TabSafe:CreateLabel(
+   '<font color="rgb(138, 43, 179)"><b> --- </b></font>'
+)
+
+local SafeServerHopStatusLabel = TabSafe:CreateLabel(
+   '<font color="rgb(138, 43, 179)"><b> --- </b></font>'
+)
+
+TabSafe:CreateButton({
+   Name = "                                                                      🕰️",
+   Callback = function()
+      local countdown = 5
+
+      task.spawn(function()
+         while countdown > 0 do
+            SafeRejoinCountdownLabel:Set(
+               '<font color="rgb(255, 215, 0)"><b>Wait Rejoin  (  ' .. countdown .. '  )</b></font>'
+            )
+            task.wait(1)
+            countdown = countdown - 1
+         end
+
+         SafeRejoinCountdownLabel:Set(
+            '<font color="rgb(0, 255, 120)"><b>Rejoining Now</b></font>'
+         )
+         task.wait(0.7)
+
+         local success, err = pcall(function()
+            local ts = game:GetService("TeleportService")
+            local p = game:GetService("Players").LocalPlayer
+            ts:TeleportToPlaceInstance(game.PlaceId, game.JobId, p)
+         end)
+
+         if not success then
+            SafeRejoinCountdownLabel:Set(
+               '<font color="rgb(255, 80, 80)"><b>Rejoin Failed: ' .. tostring(err) .. '</b></font>'
+            )
+            task.delay(5, function()
+               SafeRejoinCountdownLabel:Set(
+                  '<font color="rgb(0, 255, 100)"><b>🕰️ Ready to Rejoin</b></font>'
+               )
+            end)
+         end
+      end)
+   end,
+})
+
+TabSafe:CreateButton({
+   Name = "                                                                      🧭",
+   Callback = function()
+      SafeServerHopStatusLabel:Set(
+         '<font color="rgb(255, 215, 0)"><b>Looking For Check Server</b></font>'
+      )
+
+      local PlaceID = game.PlaceId
+      local AllIDs = {}
+      local foundAnything = ""
+      local actualHour = os.date("!*t").hour
+
+      local File = pcall(function()
+         AllIDs = game:GetService('HttpService'):JSONDecode(readfile("NotSameServers.json"))
+      end)
+
+      if not File then
+         table.insert(AllIDs, actualHour)
+         writefile("NotSameServers.json", game:GetService('HttpService'):JSONEncode(AllIDs))
+      end
+
+      local function TPReturner()
+         local Site
+         if foundAnything == "" then
+            Site = game.HttpService:JSONDecode(game:HttpGet('https://games.roblox.com/v1/games/' .. PlaceID .. '/servers/Public?sortOrder=Asc&limit=100'))
+         else
+            Site = game.HttpService:JSONDecode(game:HttpGet('https://games.roblox.com/v1/games/' .. PlaceID .. '/servers/Public?sortOrder=Asc&limit=100&cursor=' .. foundAnything))
+         end
+
+         local ID = ""
+         if Site.nextPageCursor and Site.nextPageCursor ~= "null" and Site.nextPageCursor ~= nil then
+            foundAnything = Site.nextPageCursor
+         end
+
+         local num = 0
+         for _, v in pairs(Site.data) do
+            local Possible = true
+            ID = tostring(v.id)
+
+            if tonumber(v.maxPlayers) > tonumber(v.playing) then
+               for _, Existing in pairs(AllIDs) do
+                  if num ~= 0 then
+                     if ID == tostring(Existing) then
+                        Possible = false
+                     end
+                  else
+                     if tonumber(actualHour) ~= tonumber(Existing) then
+                        pcall(function()
+                           delfile("NotSameServers.json")
+                           AllIDs = {}
+                           table.insert(AllIDs, actualHour)
+                        end)
+                     end
+                  end
+                  num = num + 1
+               end
+
+               if Possible then
+                  table.insert(AllIDs, ID)
+                  task.wait()
+                  pcall(function()
+                     writefile("NotSameServers.json", game:GetService('HttpService'):JSONEncode(AllIDs))
+                     task.wait()
+                     game:GetService("TeleportService"):TeleportToPlaceInstance(PlaceID, ID, game.Players.LocalPlayer)
+                  end)
+
+                  SafeServerHopStatusLabel:Set(
+                     '<font color="rgb(0, 255, 100)"><b>Sever Hop Random Map Finish</b></font>'
+                  )
+
+                  task.wait(4)
+                  return
+               end
+            end
+         end
+      end
+
+      local function Teleport()
+         while task.wait() do
+            pcall(function()
+               TPReturner()
+               if foundAnything ~= "" then
+                  TPReturner()
+               end
+            end)
+
+            task.wait(2)
+            SafeServerHopStatusLabel:Set(
+               '<font color="rgb(255, 70, 70)"><b>No New Servers Are Available Right Now... Please Rry Again.</b></font>'
+            )
+         end
+      end
+
+      task.spawn(Teleport)
+   end,
+})
+
+TabSafe:CreateParagraph({
+   Title = "Safety Notice",
+   Content = "• Executor: " .. currentExecutor .. "\n• This check estimates exposure based on active APIs and executor identity.\n• No executor can guarantee 100% immunity from detection or bans."
+})
+
+TabSafe:CreateLabel("Press Execute To Check Whether Your Executor Looks Safe Or Risky")
+TabSafe:CreateDivider()
