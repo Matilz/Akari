@@ -7,6 +7,7 @@
 	             เปิด -> ปีกค้างคาวเหล็กกางออก + แว่นตาแสงหมุนเชื่อมปีก + พุ่งขึ้นฟ้า + หมุนตัวเท่ๆ ทุก 2 วินาทีขณะบิน
 	             ปิด  -> ปีกพับเก็บ -> ไอพ่นระเบิด -> ตัวละครกระโดดออก
 	  R        = สลับโหมดกระเป๋า (ปีกค้างคาวกางแนวนอนติดหลัง + แว่นตาแสงหมุนเชื่อมปีก)
+	             + เครื่องช่วยเดิน: เดินเร็วขึ้น ไอพ่นหลังพ่นไฟตามความเร็ว แว่นตาเรืองแสงแรงขึ้นตามพลังงาน
 	             กด Space ตอนโหมดกระเป๋า = Super Jump + หมุนตัว + Double Jump กลางอากาศ + หมุนตัว!
 	  Q        = กดครั้งเดียว = พุ่งทะยาน (ปีกกางสยายออกเต็มที่ + ไฟพุ่ง)
 	             กดค้าง = เร่งคันเร่งต่อเรื่อยๆ (เลี้ยวตามกล้องได้)
@@ -47,6 +48,9 @@ local DASH_COOLDOWN = 1.1      -- คูลดาวน์พุ่งทะย�
 local BOOST_MAX = 320          -- ความเร็วสูงสุดตอนกด Q ค้าง
 local BOOST_ACCEL = 155        -- อัตราเร่งตอนกด Q ค้าง
 local LAUNCH_POWER = 105       -- ความแรงตอนพุ่งขึ้นฟ้าเมื่อเปิดโหมด
+
+local WALK_ASSIST_SPEED = 44   -- ความเร็วเดินตอนโหมดกระเป๋า (เครื่องช่วยเดิน) ค่าปกติของ Roblox = 16
+local WALK_ASSIST_RAMP = 5     -- ความไวในการไล่ความเร็วขึ้น/ลง
 
 -- ธีม Cyborg Mecha Steel (เหล็กกล้า + ม่วงเข้มไม่แสบตา)
 local MECHA_THEME = {
@@ -109,6 +113,11 @@ local dashDirLast = Vector3.new(0, 0, -1)
 local dashReadyAt = 0
 local superJumpReadyAt = 0
 local dashConn
+
+-- เครื่องช่วยเดิน (โหมดกระเป๋า R)
+local walkAssist = 0        -- 0..1 ระดับการทำงานของเครื่องช่วยเดิน
+local walkMove = 0          -- 0..1 ความแรงที่กำลังเดินจริง (ใช้คุมไฟ/แว่นตา)
+local baseWalkSpeed = nil   -- ความเร็วเดินเดิมของตัวละคร
 
 -- Q ค้าง (คันเร่ง)
 local qHeld = false
@@ -306,8 +315,49 @@ local function createVisor(char)
 
 	-- กระจกตาสีม่วง
 	local lens = newWingPart("CyborgVisorLens", Vector3.new(0.38, 0.19, 0.04), T.accent, Enum.Material.Glass, 1, 0.15)
-	reg(lens, 0.38)
+	reg(lens) -- ความโปร่งใสคุมใน poseWings (กระพริบตามพลังงาน)
 	wingWeld(frame, lens, CFrame.new(0.01, -0.11, -0.01))
+	W.lens = lens
+
+	-- กรอบเล็งสไตล์ HUD 4 มุม (ตัว L ละมุมละ 2 แท่ง)
+	for _, sx in ipairs({ -1, 1 }) do
+		for _, sy in ipairs({ -1, 1 }) do
+			local cx, cy = 0.01 + sx * 0.2, -0.11 + sy * 0.105
+			local hBar = newWingPart("CyborgHudH", Vector3.new(0.09, 0.014, 0.014), T.accentBright, Enum.Material.Neon, 1)
+			reg(hBar, 0.2)
+			wingWeld(frame, hBar, CFrame.new(cx - sx * 0.045, cy, -0.035))
+			local vBar = newWingPart("CyborgHudV", Vector3.new(0.014, 0.07, 0.014), T.accentBright, Enum.Material.Neon, 1)
+			reg(vBar, 0.2)
+			wingWeld(frame, vBar, CFrame.new(cx, cy - sy * 0.035, -0.035))
+		end
+	end
+
+	-- แถบสแกนกวาดขึ้นลงผ่านเลนส์
+	local scanBar = newWingPart("CyborgScanBar", Vector3.new(0.36, 0.012, 0.012), T.accentBright, Enum.Material.Neon, 1)
+	reg(scanBar)
+	W.scanBase = CFrame.new(0.01, -0.11, -0.04)
+	W.scanWeld = wingWeld(frame, scanBar, W.scanBase)
+	W.scanBar = scanBar
+
+	-- ริบบิ้นแสงลากตามตาตอนเคลื่อนที่เร็ว
+	local ta0 = Instance.new("Attachment")
+	ta0.Position = Vector3.new(0.2, -0.02, -0.035)
+	ta0.Parent = frame
+	local ta1 = Instance.new("Attachment")
+	ta1.Position = Vector3.new(0.2, -0.2, -0.035)
+	ta1.Parent = frame
+	local eyeTrail = Instance.new("Trail")
+	eyeTrail.Attachment0 = ta0
+	eyeTrail.Attachment1 = ta1
+	eyeTrail.Lifetime = 0.35
+	eyeTrail.MinLength = 0.03
+	eyeTrail.LightEmission = 0.5
+	eyeTrail.FaceCamera = true
+	eyeTrail.Color = ColorSequence.new(T.accentBright, T.accent)
+	eyeTrail.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.25), NumberSequenceKeypoint.new(1, 1) })
+	eyeTrail.Enabled = false
+	eyeTrail.Parent = frame
+	W.eyeTrail = eyeTrail
 
 	-- ม่านตาแสงหมุน 2 ชั้นด้านในเลนส์ (วงนอกหมุนตามเข็ม / วงในหมุนสวนเข็ม)
 	local eyeHub = newWingPart("CyborgEyeHub", Vector3.new(0.04, 0.04, 0.04), T.dark, Enum.Material.Metal, 1)
@@ -333,6 +383,7 @@ local function createVisor(char)
 	eyeCore.Shape = Enum.PartType.Ball
 	reg(eyeCore, 0.25)
 	wingWeld(frame, eyeCore, W.eyeBase)
+	W.eyeCore = eyeCore
 
 	-- ขาแว่นเหล็กกล้า + โมดูลข้างหูขวาหมุนได้
 	local arm = newWingPart("CyborgVisorArm", Vector3.new(0.09, 0.13, 0.66), T.steel, Enum.Material.DiamondPlate, 1, 0.32)
@@ -868,6 +919,8 @@ local function poseWings(dt)
 	local baseFlame = 0
 	if wingPhase == "on" and unfold > 0.45 then
 		baseFlame = 0.75 + 1.15 * r
+	elseif isBackpack and walkMove > 0.05 then
+		baseFlame = 0.25 + 1.0 * walkMove -- ไอพ่นช่วยเดิน
 	end
 	local targetFlame = math.max(baseFlame, flameBoost)
 	flameIntensity += (targetFlame - flameIntensity) * math.clamp(15 * dt, 0, 1)
@@ -883,7 +936,7 @@ local function poseWings(dt)
 	local motion = math.max(r * 0.8, d, b)
 	local gimbal = math.rad(90 - 80 * motion)
 	if wingPhase == "burst" then gimbal = math.rad(35) end
-	if isBackpack then gimbal = math.rad(90) end
+	if isBackpack then gimbal = math.rad(90 - 60 * walkMove) end -- เดินเร็ว = ไอพ่นเบนไปทางด้านหลัง
 	local fanScale = isBackpack and 1.0 or math.clamp(1 - 0.18 * r + 0.22 * dashPower, 0.75, 1.2)
 	local trailOn = wingsShown and (wingPhase == "on") and (d > 0.2 or r > 0.65 or b > 0.08)
 	local bladeVis = showAlpha * math.clamp(uRaw * 1.6 - 0.2, 0, 1)
@@ -891,7 +944,26 @@ local function poseWings(dt)
 	for _, W in ipairs(wings) do
 		if W.isVisor then
 			-- หมุนม่านตาแสงสแกน 2 ชั้น + โมดูลข้างหู
-			local eyeSpeed = isFlyingMode and (3.2 + 6 * b + 3 * d) or 1.8
+			local energy = math.clamp(math.max(r, d, b, walkMove * 0.85), 0, 1)
+			local eyeSpeed = isFlyingMode and (3.2 + 6 * b + 3 * d) or (1.8 + 4 * walkMove)
+			local pulse = 0.5 + 0.5 * math.sin(animTime * (4 + 10 * energy))
+			if W.lens then
+				local lensT = 0.46 - 0.2 * pulse * (0.4 + 0.6 * energy)
+				W.lens.Transparency = 1 - (1 - lensT) * showAlpha
+				W.lens.Color = MECHA_THEME.accent:Lerp(MECHA_THEME.accentBright, energy * (0.5 + 0.5 * pulse))
+			end
+			if W.eyeCore then
+				local sz = 0.035 * (1 + 0.7 * energy * pulse)
+				W.eyeCore.Size = Vector3.new(sz, sz, sz)
+			end
+			if W.scanWeld then
+				local sweep = math.sin(animTime * (3 + 9 * energy)) * 0.08
+				W.scanWeld.C0 = W.scanBase * CFrame.new(0, sweep, 0)
+				W.scanBar.Transparency = 1 - (1 - (0.3 + 0.3 * (1 - energy))) * showAlpha
+			end
+			if W.eyeTrail then
+				W.eyeTrail.Enabled = wingsShown and (walkMove > 0.5 or r > 0.4 or d > 0.2 or b > 0.05)
+			end
 			if W.eyeSpinWeld then
 				W.eyeSpinWeld.C0 = W.eyeBase * CFrame.Angles(0, 0, animTime * eyeSpeed)
 			end
@@ -918,7 +990,7 @@ local function poseWings(dt)
 			local flareOut = s * (0.16 * u + 0.14 * dashPower * u)
 			local baseOffset = W.shoulderBase * CFrame.new(-s * 0.18 * packTuck + flareOut, -0.05 * packTuck, 0.1 * packTuck)
 
-			local openLift = isBackpack and (math.rad(16) + bob) or (math.rad(34) + bob + dashPower * math.rad(8) + shake)
+			local openLift = isBackpack and (math.rad(16) + bob + walkMove * math.rad(10)) or (math.rad(34) + bob + dashPower * math.rad(8) + shake)
 			local openSweep = isBackpack and math.rad(14) or math.max(math.rad(2), math.rad(10) + r * math.rad(12) - dashPower * math.rad(12))
 			local lift = packTuck * math.rad(78) + u * openLift
 			local sweep = packTuck * math.rad(22) + u * openSweep
@@ -1060,6 +1132,7 @@ local function onWingBurst()
 
 	stopFlight()
 	task.delay(0.12, function()
+		if wingsEnabled or flying then return end -- เปิดโหมดปีกใหม่ไปแล้ว ไม่ต้องกระโดดซ้ำ
 		if getParts() and humanoid.Health > 0 then
 			humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
 			rootPart.AssemblyLinearVelocity = Vector3.new(0, 64, 0)
@@ -1170,11 +1243,15 @@ local function toggleBackpack()
 			buildWings(character, torso)
 			unfold = 0
 		end
+		local wasHidden = not wingsShown
 		wingPhase = "backpack"
 		unfoldTarget = 1
 		wingsShown = true
 		flameBoost = 0
 		flameIntensity = 0
+		if wasHidden and #wings > 0 then
+			fadeWings(false, 0.3) -- ปีกที่ซ่อนอยู่ (เช่น กด R ตอนกำลังเก็บปีก) ให้ค่อยๆ ปรากฏกลับมา
+		end
 	end
 end
 
@@ -1192,7 +1269,9 @@ local function resetAll()
 	jumpsUsed = 0
 	if humanoid then
 		humanoid.AutoRotate = true
+		if baseWalkSpeed then humanoid.WalkSpeed = baseWalkSpeed end
 	end
+	baseWalkSpeed, walkAssist, walkMove = nil, 0, 0
 	linearVel, alignOri, attach = nil, nil, nil
 	killWings()
 	wingPhase = "off"
@@ -1253,6 +1332,28 @@ RunService.RenderStepped:Connect(function(dt)
 		resetAll()
 	end
 	if not alive then return end
+
+	-- เครื่องช่วยเดิน: โหมดกระเป๋า (R) เดินเร็วขึ้นแบบนุ่มๆ / ออกจากโหมดแล้วคืนความเร็วเดิม
+	local assistOn = (wingPhase == "backpack") and not flying and not wingsEnabled
+	if assistOn then
+		if not baseWalkSpeed then baseWalkSpeed = humanoid.WalkSpeed end
+		walkAssist += (1 - walkAssist) * math.clamp(WALK_ASSIST_RAMP * dt, 0, 1)
+	elseif baseWalkSpeed then
+		walkAssist += (0 - walkAssist) * math.clamp(WALK_ASSIST_RAMP * 1.6 * dt, 0, 1)
+	end
+	if baseWalkSpeed then
+		humanoid.WalkSpeed = baseWalkSpeed + (WALK_ASSIST_SPEED - baseWalkSpeed) * walkAssist
+		if not assistOn and walkAssist < 0.02 then
+			humanoid.WalkSpeed = baseWalkSpeed
+			baseWalkSpeed = nil
+			walkAssist = 0
+		end
+	end
+	local v = rootPart.AssemblyLinearVelocity
+	local groundSpeed = Vector3.new(v.X, 0, v.Z).Magnitude
+	local walkGoal = (assistOn and humanoid.FloorMaterial ~= Enum.Material.Air)
+		and math.clamp(groundSpeed / WALK_ASSIST_SPEED, 0, 1) or 0
+	walkMove += (walkGoal - walkMove) * math.clamp(8 * dt, 0, 1)
 
 	-- รีเซ็ตจำนวนการกระโดดเมื่อแตะพื้น (สำหรับ Double Jump)
 	if humanoid.FloorMaterial ~= Enum.Material.Air and not jumpSpin then
@@ -1396,1496 +1497,7 @@ RunService.RenderStepped:Connect(function(dt)
 	dashBlend += (dTarget - dashBlend) * math.clamp((dTarget == 1 and 16 or 5) * dt, 0, 1)
 
 	-- บิน
-	if flying and linearVel and alignOri then
-		local look = cam.CFrame.LookVector
-		local right = cam.CFrame.RightVector
-
-		local move = Vector3.zero
-		local UIS = UserInputService
-		if UIS:IsKeyDown(Enum.KeyCode.W) then move += look end
-		if UIS:IsKeyDown(Enum.KeyCode.S) then move -= look end
-		if UIS:IsKeyDown(Enum.KeyCode.D) then move += right end
-		if UIS:IsKeyDown(Enum.KeyCode.A) then move -= right end
-		if UIS:IsKeyDown(Enum.KeyCode.Space) then move += Vector3.yAxis end
-		if UIS:IsKeyDown(Enum.KeyCode.LeftShift) then move -= Vector3.yAxis end
-
-		if move.Magnitude < 0.01 and humanoid.MoveDirection.Magnitude > 0.1 then
-			move = humanoid.MoveDirection
-		end
-
-		local moving = move.Magnitude > 0.01
-		local target = moving and move.Unit * FLY_SPEED or Vector3.zero
-
-		hoverTime += dt
-		if not moving then
-			target = Vector3.new(0, math.sin(hoverTime * 2.2) * 2.5, 0)
-		end
-
-		velocity = velocity:Lerp(target, math.clamp(ACCEL * dt, 0, 1))
-		linearVel.VectorVelocity = velocity + boostVec
-
-		-- หมุนตัวกลางอากาศทุก 2 วินาทีขณะบิน
-		if spinProgress >= 0 then
-			spinProgress += dt / SPIN_DURATION
-			if spinProgress >= 1 then
-				spinProgress = -1
-			end
-		else
-			spinCooldown -= dt
-			if spinCooldown <= 0 then
-				spinCooldown = SPIN_INTERVAL
-				spinProgress = 0
-			end
-		end
-		local rollAngle = (spinProgress >= 0) and (wingEase(spinProgress) * math.pi * 2) or 0
-
-		-- ท่าทาง: หันตามกล้อง + เอียงตามความเร็ว + คว่ำหน้าตอนพุ่ง + หมุนตัวเท่ๆ
-		local flatLook = Vector3.new(look.X, 0, look.Z)
-		if flatLook.Magnitude < 0.01 then flatLook = rootPart.CFrame.LookVector end
-		local base = CFrame.lookAt(Vector3.zero, flatLook.Unit)
-
-		local speedRatio = math.clamp(velocity.Magnitude / FLY_SPEED, 0, 1)
-		local goalTilt = math.rad(TILT_DEG) * speedRatio
-		currentTilt += (goalTilt - currentTilt) * math.clamp(6 * dt, 0, 1)
-		local oriCF = base * CFrame.Angles(-currentTilt, 0, 0)
-
-		if dashBlend > 0.01 then
-			local diveBase = base
-			if math.abs(dashDirLast.Y) < 0.98 then
-				diveBase = CFrame.lookAt(Vector3.zero, dashDirLast)
-			end
-			oriCF = oriCF:Lerp(diveBase * CFrame.Angles(-math.rad(85), 0, 0), dashBlend)
-		end
-
-		if rollAngle ~= 0 then
-			oriCF = oriCF * CFrame.Angles(0, rollAngle, 0)
-		end
-
-		alignOri.CFrame = oriCF
-
-		wingSpeedRatio += (speedRatio - wingSpeedRatio) * math.clamp(8 * dt, 0, 1)
-	else
-		wingSpeedRatio += (0 - wingSpeedRatio) * math.clamp(8 * dt, 0, 1)
-	end
-
-	if #wings > 0 then
-		poseWings(dt)
-	end
-end)
-
--- ================== ปุ่มกด ==================
-UserInputService.InputBegan:Connect(function(input, processed)
-	if processed then return end
-
-	if input.KeyCode == TOGGLE_KEY then
-		if wingsEnabled then disableWings() else enableWings() end
-
-	elseif input.KeyCode == BACKPACK_KEY then
-		toggleBackpack()
-	end
-end)
-
-player.CharacterAdded:Connect(function()
-	resetAll()
-end)--[[
-	RobotWings v4.0 - Cyborg Mecha Steel Bat Wings + Spinning Cyber Visor
-	วางเป็น LocalScript ใน StarterPlayer > StarterPlayerScripts
-
-	ควบคุม:
-	  F        = เปิด/ปิดโหมดปีก
-	             เปิด -> ปีกค้างคาวเหล็กกางออก + แว่นตาแสงหมุนเชื่อมปีก + พุ่งขึ้นฟ้า + หมุนตัวเท่ๆ ทุก 2 วินาทีขณะบิน
-	             ปิด  -> ปีกพับเก็บ -> ไอพ่นระเบิด -> ตัวละครกระโดดออก
-	  R        = สลับโหมดกระเป๋า (ปีกค้างคาวกางแนวนอนติดหลัง + แว่นตาแสงหมุนเชื่อมปีก)
-	             กด Space ตอนโหมดกระเป๋า = Super Jump + หมุนตัว + Double Jump กลางอากาศ + หมุนตัว!
-	  Q        = กดครั้งเดียว = พุ่งทะยาน (ปีกกางสยายออกเต็มที่ + ไฟพุ่ง)
-	             กดค้าง = เร่งคันเร่งต่อเรื่อยๆ (เลี้ยวตามกล้องได้)
-	             ปล่อย = ค่อยๆ ผ่อนความเร็ว
-	             (Q ใช้ได้เฉพาะตอนเปิดโหมดปีก ปิดโหมดแล้วไม่มีคีย์ Q เลย)
-	  W A S D  = บินตามทิศกล้อง
-	  Space    = ขึ้น (ตอนบิน) / Super Jump & Double Jump หมุนตัว (ตอนโหมดกระเป๋า R)
-	  Shift    = ลง (ตอนบิน)
-]]
-
-local Players = game:GetService("Players")
-local UserInputService = game:GetService("UserInputService")
-local RunService = game:GetService("RunService")
-local TweenService = game:GetService("TweenService")
-
-local player = Players.LocalPlayer
-
--- ================== ตั้งค่า ==================
-local TOGGLE_KEY = Enum.KeyCode.F
-local BACKPACK_KEY = Enum.KeyCode.R
-local DASH_KEY = Enum.KeyCode.Q
-
-local FLY_SPEED = 75           -- ความเร็วบินปกติ
-local ACCEL = 8                -- ยิ่งมาก ยิ่งตอบสนองไว
-local TILT_DEG = 55            -- องศาเอียงตัวไปข้างหน้าตอนบิน
-local WING_SCALE = 1.05        -- ขนาดปีก (1 = ปกติ, 1.5 = ใหญ่ขึ้น)
-local FLAME_SCALE = 0.65       -- ขนาดไฟไอพ่น
-local SUPER_JUMP_POWER = 125   -- ความสูง Super Jump ครั้งที่ 1
-local DOUBLE_JUMP_POWER = 115  -- ความสูง Double Jump ครั้งที่ 2 กลางอากาศ
-local JUMP_SPIN_DURATION = 0.58-- ระยะเวลาหมุนตัว 1 รอบตอนกระโดด
-
-local SPIN_INTERVAL = 2.0      -- หมุนตัวกลางอากาศทุกๆ 2 วินาทีขณะบิน
-local SPIN_DURATION = 0.55     -- ระยะเวลาที่ใช้หมุนครบ 1 รอบขณะบิน
-
-local DASH_SPEED = 240         -- ความแรงพุ่งทะยาน (กด Q ครั้งเดียว)
-local DASH_TIME = 0.55         -- ระยะเวลาพุ่งทะยาน (วินาที)
-local DASH_COOLDOWN = 1.1      -- คูลดาวน์พุ่งทะยาน (วินาที)
-local BOOST_MAX = 320          -- ความเร็วสูงสุดตอนกด Q ค้าง
-local BOOST_ACCEL = 155        -- อัตราเร่งตอนกด Q ค้าง
-local LAUNCH_POWER = 105       -- ความแรงตอนพุ่งขึ้นฟ้าเมื่อเปิดโหมด
-
--- ธีม Cyborg Mecha Steel (เหล็กกล้า + ม่วงเข้มไม่แสบตา)
-local MECHA_THEME = {
-	body         = Color3.fromRGB(40, 38, 46),    -- เหล็กไทเทเนียมเข้ม
-	armor        = Color3.fromRGB(72, 68, 82),    -- เกราะเหล็กกล้า
-	steel        = Color3.fromRGB(132, 126, 144), -- เหล็กกล้าขัดเงา
-	dark         = Color3.fromRGB(18, 16, 22),    -- โครงในสีดำด้าน
-	accent       = Color3.fromRGB(115, 35, 175),  -- ม่วงเข้ม (ไม่แสบตา)
-	accentBright = Color3.fromRGB(150, 65, 210),  -- ม่วงสว่างแบบนุ่ม
-}
-
--- ความยาวกระดูกปีก 2 ท่อน (ไหล่ -> ศอก)
-local SEG1 = 1.75
-local SEG2 = 2.1
-
--- แผงปีกทรงค้างคาว: ท่อนในโค้งรับ + ท่อนนอกกางเป็นนิ้วปีกค้างคาวยาวไล่ระดับขอบหยัก
-local FIN_LAYOUT = {}
-do
-	local lens1 = { 2.0, 2.5, 3.0, 3.5 }
-	for j = 1, 4 do
-		table.insert(FIN_LAYOUT, { seg = 1, t = 0.15 + (j - 1) * 0.27, a = math.rad(78 - (j - 1) * 6), len = lens1[j], width = 0.95 })
-	end
-	local lens2 = { 3.8, 5.0, 4.4, 5.8, 6.8 }
-	for j = 1, 5 do
-		table.insert(FIN_LAYOUT, { seg = 2, t = (j - 1) / 4 * 0.94, a = math.rad(68 - (j - 1) * 15), len = lens2[j], width = 0.85 })
-	end
-end
-
--- ================== สถานะ ==================
-local character, humanoid, rootPart, torso
-
-local wingsEnabled = false
-local flying = false
-local attach, linearVel, alignOri
-local velocity = Vector3.zero
-local hoverTime = 0
-local currentTilt = 0
-
-local spinCooldown = SPIN_INTERVAL
-local spinProgress = -1
-local jumpSpin = nil
-local jumpsUsed = 0
-
-local wings = {}
-local wingsChar
-local wingsShown = false
-local showAlpha = 0
-local wingPhase = "off"              -- off | on | backpack | folding | burst
-local unfold, unfoldTarget = 0, 0
-local animTime = 0
-local wingSpeedRatio = 0
-local dashBlend = 0
-local flameBoost = 0
-local flameIntensity = 0
-local flameHot = false
-local burstT = 0
-local burstFaded = false
-local launchState, dashState
-local dashDirLast = Vector3.new(0, 0, -1)
-local dashReadyAt = 0
-local superJumpReadyAt = 0
-local dashConn
-
--- Q ค้าง (คันเร่ง)
-local qHeld = false
-local boostSpeed = 0
-local boostRatio = 0
-local boostDir = Vector3.new(0, 0, -1)
-local holdFov = false
-local sonicFired = false
-local shaking = false
-
-local fovBase, fovToken, fovTween = nil, 0, nil
-
--- เปลวไฟสีม่วงเข้มแบบนุ่มไม่แสบตา
-local FLAME_NORMAL = ColorSequence.new({
-	ColorSequenceKeypoint.new(0, Color3.fromRGB(165, 85, 220)),
-	ColorSequenceKeypoint.new(0.45, Color3.fromRGB(120, 35, 180)),
-	ColorSequenceKeypoint.new(0.8, Color3.fromRGB(75, 15, 125)),
-	ColorSequenceKeypoint.new(1, Color3.fromRGB(25, 5, 45)),
-})
-local FLAME_OVERDRIVE = ColorSequence.new({
-	ColorSequenceKeypoint.new(0, Color3.fromRGB(195, 115, 240)),
-	ColorSequenceKeypoint.new(0.4, Color3.fromRGB(145, 45, 210)),
-	ColorSequenceKeypoint.new(0.75, Color3.fromRGB(95, 15, 160)),
-	ColorSequenceKeypoint.new(1, Color3.fromRGB(35, 0, 70)),
-})
-local CORE_SEQ = ColorSequence.new(Color3.fromRGB(180, 105, 230), Color3.fromRGB(105, 25, 175))
-
--- ================== ตัวช่วย ==================
-local function getParts()
-	character = player.Character
-	if not character then return false end
-	humanoid = character:FindFirstChildOfClass("Humanoid")
-	rootPart = character:FindFirstChild("HumanoidRootPart")
-	torso = character:FindFirstChild("UpperTorso") or character:FindFirstChild("Torso")
-	return (humanoid and rootPart and torso) and true or false
-end
-
-local function wingEase(x) return x * x * (3 - 2 * x) end
-local function wingEaseOutBack(x)
-	local c1 = 1.70158
-	local c3 = c1 + 1
-	return 1 + c3 * (x - 1) ^ 3 + c1 * (x - 1) ^ 2
-end
-
-local function newWingPart(name, size, color, material, transparency, reflectance)
-	local p = Instance.new("Part")
-	p.Name = name
-	p.Size = size
-	p.Color = color
-	p.Material = material
-	p.Transparency = transparency
-	p.Reflectance = reflectance or 0
-	p.CanCollide = false
-	p.CanTouch = false
-	p.CanQuery = false
-	p.Massless = true
-	p.CastShadow = false
-	p.TopSurface = Enum.SurfaceType.Smooth
-	p.BottomSurface = Enum.SurfaceType.Smooth
-	return p
-end
-
-local function wingWeld(p0, p1, c0)
-	local w = Instance.new("Weld")
-	w.Part0 = p0
-	w.Part1 = p1
-	w.C0 = c0 or CFrame.new()
-	w.Parent = p1
-	return w
-end
-
--- ===== เอฟเฟกต์ภาพ: วงแหวนช็อกเวฟ + กล้อง =====
-local function shockRing(mode, dir)
-	if not rootPart then return end
-
-	local ring = Instance.new("Part")
-	ring.Name = "WingShockRing"
-	ring.Shape = Enum.PartType.Cylinder
-	ring.Material = Enum.Material.SmoothPlastic
-	ring.Color = MECHA_THEME.accent
-	ring.Anchored = true
-	ring.CanCollide = false
-	ring.CanTouch = false
-	ring.CanQuery = false
-	ring.CastShadow = false
-	ring.Transparency = 0.45
-	ring.Size = Vector3.new(0.25, 2.2, 2.2)
-
-	local endSize
-	if mode == "ground" then
-		ring.CFrame = CFrame.new(rootPart.Position - Vector3.new(0, 3, 0)) * CFrame.Angles(0, 0, math.pi / 2)
-		endSize = Vector3.new(0.25, 34, 34)
-	else
-		local up = Vector3.yAxis
-		if math.abs(dir.Y) > 0.98 then up = Vector3.xAxis end
-		local right = dir:Cross(up).Unit
-		ring.CFrame = CFrame.fromMatrix(rootPart.Position + dir * 2, dir, right:Cross(dir))
-		endSize = Vector3.new(0.25, 28, 28)
-	end
-	ring.Parent = workspace
-
-	TweenService:Create(ring, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-		Size = endSize,
-		Transparency = 1,
-	}):Play()
-	task.delay(0.55, function()
-		if ring.Parent then ring:Destroy() end
-	end)
-end
-
--- FOV: ไปที่ค่าหนึ่ง / คืนค่าเดิม / กระตุกแล้วคืน
-local function fovTo(amount, t)
-	local cam = workspace.CurrentCamera
-	if not cam then return end
-	fovToken += 1
-	if not fovBase then fovBase = cam.FieldOfView end
-	if fovTween then fovTween:Cancel() end
-	fovTween = TweenService:Create(cam, TweenInfo.new(t, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { FieldOfView = fovBase + amount })
-	fovTween:Play()
-end
-
-local function fovRelease(t)
-	local cam = workspace.CurrentCamera
-	if not cam or not fovBase then return end
-	fovToken += 1
-	local my = fovToken
-	if fovTween then fovTween:Cancel() end
-	local back = TweenService:Create(cam, TweenInfo.new(t, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut), { FieldOfView = fovBase })
-	fovTween = back
-	back:Play()
-	back.Completed:Connect(function()
-		if my == fovToken then fovBase = nil end
-	end)
-end
-
-local function fovPunch(amount, tIn, tOut)
-	fovTo(amount, tIn)
-	local my = fovToken
-	task.delay(tIn, function()
-		if my == fovToken then fovRelease(tOut) end
-	end)
-end
-
--- ===== แว่นตา Cyborg ข้างเดียว (ตาขวาเท่านั้น): เกราะเหล็กกล้า + ม่านตาแสงหมุน 2 ชั้น + ปลั๊กเชื่อมต่อเหล็ก =====
-local function createVisor(char)
-	local T = MECHA_THEME
-	local head = char:FindFirstChild("Head")
-	local W = { side = 0, isVisor = true, fins = {}, thrusters = {}, all = {}, visible = {} }
-	if not head then return W end
-
-	local function reg(part, visibleTarget)
-		part.Parent = char
-		table.insert(W.all, part)
-		if visibleTarget then
-			table.insert(W.visible, { part = part, target = visibleTarget })
-		end
-	end
-
-	local frame = newWingPart("CyborgVisorFrame", Vector3.new(0.46, 0.08, 0.14), T.steel, Enum.Material.DiamondPlate, 1, 0.34)
-	reg(frame, 0)
-	wingWeld(head, frame, CFrame.new(0.21, 0.25, -0.56))
-
-	local browPlate = newWingPart("CyborgBrowPlate", Vector3.new(0.5, 0.07, 0.17), T.armor, Enum.Material.Metal, 1, 0.32)
-	reg(browPlate, 0)
-	wingWeld(frame, browPlate, CFrame.new(0.02, 0.04, 0.01) * CFrame.Angles(0, 0, math.rad(-8)))
-
-	local browStrip = newWingPart("CyborgBrowStrip", Vector3.new(0.38, 0.03, 0.04), T.accent, Enum.Material.Neon, 1)
-	reg(browStrip, 0.35)
-	wingWeld(browPlate, browStrip, CFrame.new(0, 0.02, -0.08))
-
-	local bottomFrame = newWingPart("CyborgVisorBottom", Vector3.new(0.42, 0.06, 0.12), T.armor, Enum.Material.Metal, 1, 0.28)
-	reg(bottomFrame, 0)
-	wingWeld(frame, bottomFrame, CFrame.new(0, -0.22, 0))
-
-	local cheekGuard = newWingPart("CyborgCheekGuard", Vector3.new(0.28, 0.08, 0.15), T.steel, Enum.Material.DiamondPlate, 1, 0.32)
-	reg(cheekGuard, 0)
-	wingWeld(bottomFrame, cheekGuard, CFrame.new(0.11, -0.04, 0.02) * CFrame.Angles(0, 0, math.rad(10)))
-
-	local microVent = newWingPart("CyborgMicroVent", Vector3.new(0.14, 0.025, 0.04), T.accent, Enum.Material.Neon, 1)
-	reg(microVent, 0.35)
-	wingWeld(cheekGuard, microVent, CFrame.new(0, 0, -0.07))
-
-	local innerBridge = newWingPart("CyborgVisorInner", Vector3.new(0.07, 0.25, 0.12), T.armor, Enum.Material.Metal, 1, 0.28)
-	reg(innerBridge, 0)
-	wingWeld(frame, innerBridge, CFrame.new(-0.2, -0.11, 0))
-
-	local outerFrame = newWingPart("CyborgVisorOuter", Vector3.new(0.1, 0.28, 0.15), T.steel, Enum.Material.DiamondPlate, 1, 0.34)
-	reg(outerFrame, 0)
-	wingWeld(frame, outerFrame, CFrame.new(0.22, -0.11, 0.02))
-
-	-- ครีบเหล็กกล้าเฉียงด้านข้างแว่น
-	local sideFin = newWingPart("CyborgSideFin", Vector3.new(0.06, 0.12, 0.28), T.steel, Enum.Material.Metal, 1, 0.36)
-	reg(sideFin, 0)
-	wingWeld(outerFrame, sideFin, CFrame.new(0.06, 0.04, 0.12) * CFrame.Angles(math.rad(14), math.rad(-12), 0))
-
-	-- กระจกตาสีม่วง
-	local lens = newWingPart("CyborgVisorLens", Vector3.new(0.38, 0.19, 0.04), T.accent, Enum.Material.Glass, 1, 0.15)
-	reg(lens, 0.38)
-	wingWeld(frame, lens, CFrame.new(0.01, -0.11, -0.01))
-
-	-- ม่านตาแสงหมุน 2 ชั้นด้านในเลนส์ (วงนอกหมุนตามเข็ม / วงในหมุนสวนเข็ม)
-	local eyeHub = newWingPart("CyborgEyeHub", Vector3.new(0.04, 0.04, 0.04), T.dark, Enum.Material.Metal, 1)
-	reg(eyeHub)
-	W.eyeBase = CFrame.new(0.01, -0.11, -0.025)
-	W.eyeSpinWeld = wingWeld(frame, eyeHub, W.eyeBase)
-	for k = 0, 3 do
-		local tickBar = newWingPart("CyborgEyeTick" .. k, Vector3.new(0.045, 0.018, 0.02), T.accentBright, Enum.Material.Neon, 1)
-		reg(tickBar, 0.28)
-		wingWeld(eyeHub, tickBar, CFrame.Angles(0, 0, k * math.pi / 2) * CFrame.new(0.065, 0, 0))
-	end
-
-	local eyeInner = newWingPart("CyborgEyeInner", Vector3.new(0.03, 0.03, 0.03), T.dark, Enum.Material.Metal, 1)
-	reg(eyeInner)
-	W.eyeInnerWeld = wingWeld(frame, eyeInner, W.eyeBase)
-	for k = 0, 1 do
-		local cross = newWingPart("CyborgEyeCross" .. k, Vector3.new(0.09, 0.016, 0.02), T.accent, Enum.Material.Neon, 1)
-		reg(cross, 0.32)
-		wingWeld(eyeInner, cross, CFrame.Angles(0, 0, k * math.pi / 2 + math.pi / 4))
-	end
-
-	local eyeCore = newWingPart("CyborgEyeCore", Vector3.new(0.035, 0.035, 0.025), T.accentBright, Enum.Material.Neon, 1)
-	eyeCore.Shape = Enum.PartType.Ball
-	reg(eyeCore, 0.25)
-	wingWeld(frame, eyeCore, W.eyeBase)
-
-	-- ขาแว่นเหล็กกล้า + โมดูลข้างหูขวาหมุนได้
-	local arm = newWingPart("CyborgVisorArm", Vector3.new(0.09, 0.13, 0.66), T.steel, Enum.Material.DiamondPlate, 1, 0.32)
-	reg(arm, 0)
-	wingWeld(frame, arm, CFrame.new(0.34, -0.08, 0.35))
-
-	local armStrip = newWingPart("CyborgArmStrip", Vector3.new(0.1, 0.03, 0.52), T.accent, Enum.Material.Neon, 1)
-	reg(armStrip, 0.4)
-	wingWeld(arm, armStrip, CFrame.new(0.01, 0, 0))
-
-	local earPod = newWingPart("CyborgEarPod", Vector3.new(0.15, 0.34, 0.34), T.steel, Enum.Material.DiamondPlate, 1, 0.34)
-	earPod.Shape = Enum.PartType.Cylinder
-	reg(earPod, 0)
-	wingWeld(arm, earPod, CFrame.new(0.04, 0, 0.3))
-
-	local earSpin = newWingPart("CyborgEarSpin", Vector3.new(0.04, 0.04, 0.04), T.dark, Enum.Material.Metal, 1)
-	reg(earSpin)
-	W.earSpinBase = CFrame.new(0.08, 0, 0)
-	W.earSpinWeld = wingWeld(earPod, earSpin, W.earSpinBase)
-	for k = 0, 2 do
-		local bar = newWingPart("CyborgEarBar" .. k, Vector3.new(0.025, 0.22, 0.025), T.accentBright, Enum.Material.Neon, 1)
-		reg(bar, 0.32)
-		wingWeld(earSpin, bar, CFrame.Angles(k * math.pi / 3, 0, 0))
-	end
-
-	local earLed = newWingPart("CyborgEarLed", Vector3.new(0.18, 0.1, 0.1), T.accent, Enum.Material.Neon, 1)
-	earLed.Shape = Enum.PartType.Cylinder
-	reg(earLed, 0.35)
-	wingWeld(earPod, earLed, CFrame.new(0.01, 0, 0))
-
-	local ant1 = newWingPart("CyborgAntenna1", Vector3.new(0.04, 0.42, 0.04), T.steel, Enum.Material.Metal, 1, 0.36)
-	reg(ant1, 0)
-	wingWeld(earPod, ant1, CFrame.new(0, 0.24, 0.08) * CFrame.Angles(math.rad(-22), 0, 0))
-
-	local ant2 = newWingPart("CyborgAntenna2", Vector3.new(0.035, 0.28, 0.035), T.armor, Enum.Material.Metal, 1, 0.32)
-	reg(ant2, 0)
-	wingWeld(earPod, ant2, CFrame.new(0.03, 0.18, 0.14) * CFrame.Angles(math.rad(-32), 0, 0))
-
-	local socket = newWingPart("CyborgCableSocket", Vector3.new(0.16, 0.16, 0.22), T.steel, Enum.Material.DiamondPlate, 1, 0.35)
-	reg(socket, 0)
-	wingWeld(earPod, socket, CFrame.new(-0.02, -0.14, 0.16) * CFrame.Angles(math.rad(35), 0, 0))
-
-	local socketGlow = newWingPart("CyborgSocketGlow", Vector3.new(0.12, 0.12, 0.08), T.accent, Enum.Material.Neon, 1)
-	reg(socketGlow, 0.35)
-	wingWeld(socket, socketGlow, CFrame.new(0, -0.06, 0.08))
-
-	local earAttach = Instance.new("Attachment")
-	earAttach.Name = "VisorLinkAttach"
-	earAttach.Position = Vector3.new(0, -0.08, 0.1)
-	earAttach.Parent = socket
-	W.earAttach = earAttach
-
-	return W
-end
-
--- ===== สร้างไอพ่น (Cyborg Mecha Afterburner): เกราะเหล็ก + ไม่มี PointLight แสบตา =====
-local function createThruster(parentPart, offset, size, reg)
-	local kp = NumberSequenceKeypoint.new
-	local T = MECHA_THEME
-
-	local holder = newWingPart("JetHolder", Vector3.new(0.5, 0.5, 0.5), T.dark, Enum.Material.Metal, 1)
-	reg(holder)
-	local gimbal = wingWeld(parentPart, holder, CFrame.new(offset) * CFrame.Angles(math.rad(90), 0, 0))
-
-	local shroud = newWingPart("JetShroud", Vector3.new(0.85 * size, 0.98 * size, 0.98 * size), T.steel, Enum.Material.DiamondPlate, 1, 0.3)
-	shroud.Shape = Enum.PartType.Cylinder
-	reg(shroud, 0)
-	wingWeld(holder, shroud, CFrame.new(0, 0, -0.05 * size) * CFrame.Angles(0, math.pi / 2, 0))
-
-	local bell = newWingPart("JetBell", Vector3.new(1.15 * size, 0.78 * size, 0.78 * size), T.dark, Enum.Material.Metal, 1, 0.15)
-	bell.Shape = Enum.PartType.Cylinder
-	reg(bell, 0)
-	wingWeld(holder, bell, CFrame.new(0, 0, 0.08 * size) * CFrame.Angles(0, math.pi / 2, 0))
-
-	local ring = newWingPart("JetNeonRing", Vector3.new(0.12 * size, 0.86 * size, 0.86 * size), T.accent, Enum.Material.Neon, 1)
-	ring.Shape = Enum.PartType.Cylinder
-	reg(ring, 0.35)
-	wingWeld(holder, ring, CFrame.new(0, 0, 0.42 * size) * CFrame.Angles(0, math.pi / 2, 0))
-
-	for k = 0, 3 do
-		local fin = newWingPart("JetVane" .. k, Vector3.new(0.08 * size, 0.24 * size, 0.55 * size), T.armor, Enum.Material.Metal, 1, 0.28)
-		reg(fin, 0)
-		local ang = k * (math.pi / 2)
-		wingWeld(holder, fin, CFrame.Angles(0, 0, ang) * CFrame.new(0, 0.48 * size, 0.22 * size))
-	end
-
-	local glow = newWingPart("JetGlow", Vector3.new(0.5, 0.5, 0.5) * size * FLAME_SCALE, T.accentBright, Enum.Material.Neon, 1)
-	glow.Shape = Enum.PartType.Ball
-	reg(glow)
-	wingWeld(holder, glow, CFrame.new(0, 0, 0.42 * size))
-
-	local flame = Instance.new("ParticleEmitter")
-	flame.Name = "Flame"
-	flame.Texture = "rbxasset://textures/particles/fire_main.dds"
-	flame.LightEmission = 0.45
-	flame.Color = FLAME_NORMAL
-	flame.Size = NumberSequence.new({ kp(0, 1.4 * size * FLAME_SCALE), kp(0.45, 0.95 * size * FLAME_SCALE), kp(1, 0) })
-	flame.Transparency = NumberSequence.new({ kp(0, 0.15), kp(0.65, 0.45), kp(1, 1) })
-	flame.Lifetime = NumberRange.new(0.28, 0.44)
-	flame.Rate = 0
-	flame.Speed = NumberRange.new(34, 48)
-	flame.SpreadAngle = Vector2.new(6, 6)
-	flame.EmissionDirection = Enum.NormalId.Back
-	flame.LockedToPart = false
-	flame.Rotation = NumberRange.new(0, 360)
-	flame.RotSpeed = NumberRange.new(-90, 90)
-	flame.Enabled = false
-	flame.Parent = holder
-
-	local core = Instance.new("ParticleEmitter")
-	core.Name = "FlameCore"
-	core.Texture = "rbxasset://textures/particles/fire_main.dds"
-	core.LightEmission = 0.65
-	core.Color = CORE_SEQ
-	core.Size = NumberSequence.new({ kp(0, 0.85 * size * FLAME_SCALE), kp(0.5, 0.4 * size * FLAME_SCALE), kp(1, 0) })
-	core.Transparency = NumberSequence.new({ kp(0, 0.2), kp(1, 1) })
-	core.Lifetime = NumberRange.new(0.18, 0.3)
-	core.Rate = 0
-	core.Speed = NumberRange.new(40, 56)
-	core.SpreadAngle = Vector2.new(3, 3)
-	core.EmissionDirection = Enum.NormalId.Back
-	core.LockedToPart = false
-	core.Enabled = false
-	core.Parent = holder
-
-	local smoke = Instance.new("ParticleEmitter")
-	smoke.Name = "Smoke"
-	smoke.Texture = "rbxasset://textures/particles/smoke_main.dds"
-	smoke.LightEmission = 0
-	smoke.Color = ColorSequence.new(Color3.fromRGB(115, 75, 145), Color3.fromRGB(30, 22, 38))
-	smoke.Size = NumberSequence.new({ kp(0, 0.9 * size * FLAME_SCALE), kp(1, 3.2 * size * FLAME_SCALE) })
-	smoke.Transparency = NumberSequence.new({ kp(0, 0.5), kp(1, 1) })
-	smoke.Lifetime = NumberRange.new(0.9, 1.6)
-	smoke.Rate = 0
-	smoke.Speed = NumberRange.new(8, 14)
-	smoke.SpreadAngle = Vector2.new(16, 16)
-	smoke.Acceleration = Vector3.new(0, 2, 0)
-	smoke.EmissionDirection = Enum.NormalId.Back
-	smoke.LockedToPart = false
-	smoke.RotSpeed = NumberRange.new(-40, 40)
-	smoke.Enabled = false
-	smoke.Parent = holder
-
-	return {
-		gimbal = gimbal, offset = offset, size = size,
-		flame = flame, core = core, smoke = smoke, glow = glow,
-	}
-end
-
--- ===== สร้างปีกค้างคาว Cyborg Mecha เหล็กกล้า 1 ข้าง (กรงเล็บเหล็ก + ใบมีดเหล็ก) =====
-local function createWing(char, tors, side)
-	local S = WING_SCALE
-	local T = MECHA_THEME
-	local W = {
-		side = side, shoulderWeld = nil, elbowWeld = nil,
-		shoulderBase = CFrame.new(side * 0.78, 0.55, 0.85),
-		fins = {}, thrusters = {}, trails = {}, all = {}, visible = {},
-	}
-
-	local function reg(part, visibleTarget)
-		part.Parent = char
-		table.insert(W.all, part)
-		if visibleTarget then
-			table.insert(W.visible, { part = part, target = visibleTarget })
-		end
-	end
-
-	local housing = newWingPart("WingHousing", Vector3.new(1.05, 1.8, 0.95), T.dark, Enum.Material.Metal, 1, 0.15)
-	reg(housing, 0)
-	wingWeld(tors, housing, CFrame.new(side * 0.55, 0.45, 0.62))
-
-	local hArmor = newWingPart("WingHousingArmor", Vector3.new(0.88, 1.48, 0.36), T.steel, Enum.Material.DiamondPlate, 1, 0.3)
-	reg(hArmor, 0)
-	wingWeld(housing, hArmor, CFrame.new(side * 0.12, 0.05, 0.38))
-
-	local hStrip = newWingPart("WingHousingStrip", Vector3.new(0.12, 1.35, 0.06), T.accent, Enum.Material.Neon, 1)
-	reg(hStrip, 0.35)
-	wingWeld(housing, hStrip, CFrame.new(-side * 0.18, 0, 0.56))
-
-	local shoulder = newWingPart("WingShoulder", Vector3.new(0.45, 0.45, 0.45), T.armor, Enum.Material.Metal, 1, 0.28)
-	reg(shoulder)
-	W.shoulderWeld = wingWeld(tors, shoulder, W.shoulderBase)
-
-	local pauldron = newWingPart("WingPauldron", Vector3.new(1.22 * S, 0.72 * S, 0.8 * S), T.steel, Enum.Material.DiamondPlate, 1, 0.32)
-	reg(pauldron, 0)
-	wingWeld(shoulder, pauldron, CFrame.new(side * 0.35 * S, 0.25 * S, 0) * CFrame.Angles(0, 0, -side * math.rad(12)))
-	local pGlow = newWingPart("WingPauldronNeon", Vector3.new(0.88 * S, 0.08, 0.78 * S), T.accent, Enum.Material.Neon, 1)
-	reg(pGlow, 0.35)
-	wingWeld(pauldron, pGlow, CFrame.new(0, 0.22 * S, 0))
-
-	local elbow = newWingPart("WingElbow", Vector3.new(0.42, 0.42, 0.42), T.armor, Enum.Material.Metal, 1, 0.28)
-	reg(elbow)
-	W.elbowWeld = wingWeld(shoulder, elbow, CFrame.new(side * SEG1 * S, 0, 0))
-
-	local elbowGuard = newWingPart("WingElbowGuard", Vector3.new(0.86 * S, 0.58 * S, 0.68 * S), T.steel, Enum.Material.DiamondPlate, 1, 0.32)
-	reg(elbowGuard, 0)
-	wingWeld(elbow, elbowGuard, CFrame.new(side * 0.2 * S, 0.18 * S, 0))
-
-	local elbowClaw = newWingPart("WingElbowClaw", Vector3.new(0.95 * S, 0.18 * S, 0.24 * S), T.steel, Enum.Material.Metal, 1, 0.38)
-	reg(elbowClaw, 0)
-	wingWeld(elbow, elbowClaw, CFrame.new(side * 0.35 * S, 0.55 * S, -0.15 * S) * CFrame.Angles(0, 0, side * math.rad(55)))
-
-	local tipClaw = newWingPart("WingTipClaw", Vector3.new(1.25 * S, 0.16 * S, 0.22 * S), T.steel, Enum.Material.Metal, 1, 0.38)
-	reg(tipClaw, 0)
-	wingWeld(elbow, tipClaw, CFrame.new(side * (SEG2 + 0.55) * S, 0.12 * S, 0) * CFrame.Angles(0, 0, side * math.rad(15)))
-
-	for _, joint in ipairs({ shoulder, elbow }) do
-		local disc = newWingPart("WingJoint", Vector3.new(0.56, 1.08, 1.08), T.dark, Enum.Material.Metal, 1, 0.18)
-		disc.Shape = Enum.PartType.Cylinder
-		reg(disc, 0)
-		wingWeld(joint, disc, CFrame.Angles(0, math.pi / 2, 0))
-
-		local ring = newWingPart("WingJointRing", Vector3.new(0.6, 0.76, 0.76), T.steel, Enum.Material.DiamondPlate, 1, 0.32)
-		ring.Shape = Enum.PartType.Cylinder
-		reg(ring, 0)
-		wingWeld(joint, ring, CFrame.Angles(0, math.pi / 2, 0))
-
-		local orb = newWingPart("WingJointCore", Vector3.new(0.4, 0.4, 0.4), T.accent, Enum.Material.Neon, 1)
-		orb.Shape = Enum.PartType.Ball
-		reg(orb, 0.35)
-		wingWeld(joint, orb, CFrame.new(0, 0, 0.34))
-	end
-
-	local function addSpar(parentPart, len, name)
-		local spar = newWingPart(name, Vector3.new(len, 0.36, 0.4), T.armor, Enum.Material.Metal, 1, 0.28)
-		reg(spar, 0)
-		wingWeld(parentPart, spar, CFrame.new(side * len / 2, 0, 0))
-
-		local armorCap = newWingPart(name .. "Armor", Vector3.new(len * 0.94, 0.2, 0.5), T.steel, Enum.Material.DiamondPlate, 1, 0.32)
-		reg(armorCap, 0)
-		wingWeld(spar, armorCap, CFrame.new(0, 0.14, 0))
-
-		local piston = newWingPart(name .. "Piston", Vector3.new(len * 0.8, 0.16, 0.16), T.steel, Enum.Material.Metal, 1, 0.38)
-		piston.Shape = Enum.PartType.Cylinder
-		reg(piston, 0)
-		wingWeld(spar, piston, CFrame.new(0, -0.22, 0.08))
-
-		local strip = newWingPart(name .. "Strip", Vector3.new(len * 0.88, 0.06, 0.12), T.accent, Enum.Material.Neon, 1)
-		reg(strip, 0.35)
-		wingWeld(spar, strip, CFrame.new(0, 0.25, 0))
-	end
-	addSpar(shoulder, SEG1 * S, "WingSpar1")
-	addSpar(elbow, SEG2 * S, "WingSpar2")
-
-	local lastIndex = #FIN_LAYOUT
-	for i, f in ipairs(FIN_LAYOUT) do
-		local len = f.len * S
-		local width = f.width * S
-		local color = (i % 2 == 0) and T.body or T.armor
-
-		local plate = newWingPart("WingFin" .. i, Vector3.new(len, 0.16, width), color, Enum.Material.Metal, 1, 0.25)
-		reg(plate, 0)
-
-		local steelBevel = newWingPart("WingFinSteel" .. i, Vector3.new(len * 0.94, 0.2, 0.16), T.steel, Enum.Material.Metal, 1, 0.35)
-		reg(steelBevel, 0)
-		wingWeld(plate, steelBevel, CFrame.new(0, 0.02, width / 2 - 0.08))
-
-		local rib = newWingPart("WingFinRib" .. i, Vector3.new(len * 0.7, 0.24, width * 0.45), T.dark, Enum.Material.DiamondPlate, 1, 0.2)
-		reg(rib, 0)
-		wingWeld(plate, rib, CFrame.new(-len * 0.12, 0.03, 0))
-
-		local circuit = newWingPart("WingFinCircuit" .. i, Vector3.new(len * 0.55, 0.25, 0.05), T.accent, Enum.Material.Neon, 1)
-		reg(circuit, 0.4)
-		wingWeld(plate, circuit, CFrame.new(-len * 0.1, 0.04, 0))
-
-		local edge = newWingPart("WingFinEdge" .. i, Vector3.new(len * 0.96, 0.18, 0.09), T.accent, Enum.Material.Neon, 1)
-		reg(edge)
-		wingWeld(plate, edge, CFrame.new(0, 0, -width / 2 + 0.07))
-
-		local bladeBase = len * 0.48
-		local blade = newWingPart("WingBlade" .. i, Vector3.new(bladeBase, 0.08, width * 0.46), T.steel, Enum.Material.Metal, 1, 0.38)
-		local bm = Instance.new("SpecialMesh")
-		bm.MeshType = Enum.MeshType.Sphere
-		bm.Parent = blade
-		reg(blade)
-		local bladeWeld = wingWeld(plate, blade, CFrame.new(len / 2 + bladeBase / 2 - 0.2, 0, 0))
-
-		local parentPart = (f.seg == 1) and shoulder or elbow
-		local w = wingWeld(parentPart, plate)
-		table.insert(W.fins, {
-			weld = w, idx = i, t = f.t, a = f.a, aClosed = math.rad(78), len = len,
-			start = (i - 1) / (lastIndex - 1) * 0.4,
-			segLen = ((f.seg == 1) and SEG1 or SEG2) * S,
-			yoff = i * 0.048,
-			edge = edge, blade = blade, bladeWeld = bladeWeld, bladeBase = bladeBase,
-			bladeW = width * 0.46, accent = T.accent, accentBright = T.accentBright,
-		})
-
-		if i >= lastIndex - 2 then
-			local a0 = Instance.new("Attachment")
-			a0.Position = Vector3.new(len / 2 + bladeBase * 0.8, 0, 0.34)
-			a0.Parent = plate
-			local a1 = Instance.new("Attachment")
-			a1.Position = Vector3.new(len / 2 + bladeBase * 0.8, 0, -0.34)
-			a1.Parent = plate
-			local trail = Instance.new("Trail")
-			trail.Attachment0 = a0
-			trail.Attachment1 = a1
-			trail.Lifetime = 0.45
-			trail.LightEmission = 0.35
-			trail.FaceCamera = true
-			trail.Color = ColorSequence.new(T.accentBright, T.accent)
-			trail.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.35), NumberSequenceKeypoint.new(1, 1) })
-			trail.Enabled = false
-			trail.Parent = plate
-			table.insert(W.trails, trail)
-		end
-	end
-
-	local mounts = {
-		{ shoulder, Vector3.new(side * 0.12, -0.62, 0.38), 1.3 },
-		{ elbow, Vector3.new(side * 0.18, -0.35, 0.34), 1.1 },
-		{ elbow, Vector3.new(side * SEG2 * S * 0.88, -0.35, 0.34), 0.95 },
-	}
-	for _, m in ipairs(mounts) do
-		table.insert(W.thrusters, createThruster(m[1], m[2], m[3], reg))
-	end
-
-	return W
-end
-
--- แพ็กเครื่องยนต์กลางหลัง: Cyborg Reactor Core + ชุดข้อต่อเหล็กกล้าเชื่อมแว่นตา
-local function createPack(char, tors)
-	local T = MECHA_THEME
-	local W = { side = 0, isPack = true, fins = {}, thrusters = {}, all = {}, visible = {} }
-
-	local function reg(part, visibleTarget)
-		part.Parent = char
-		table.insert(W.all, part)
-		if visibleTarget then
-			table.insert(W.visible, { part = part, target = visibleTarget })
-		end
-	end
-
-	local pack = newWingPart("WingPack", Vector3.new(1.6, 1.95, 0.88), T.dark, Enum.Material.Metal, 1, 0.18)
-	reg(pack, 0)
-	wingWeld(tors, pack, CFrame.new(0, 0.45, 0.6))
-
-	for _, s in ipairs({ -1, 1 }) do
-		local pod = newWingPart("WingPackPod", Vector3.new(0.4, 1.58, 0.98), T.steel, Enum.Material.DiamondPlate, 1, 0.3)
-		reg(pod, 0)
-		wingWeld(pack, pod, CFrame.new(s * 0.72, 0.05, 0.05))
-	end
-
-	local neckCollar = newWingPart("WingNeckCollar", Vector3.new(0.75, 0.28, 0.52), T.armor, Enum.Material.Metal, 1, 0.32)
-	reg(neckCollar, 0)
-	wingWeld(pack, neckCollar, CFrame.new(0.25, 0.96, -0.18) * CFrame.Angles(math.rad(-15), 0, math.rad(-10)))
-
-	local neckLink = newWingPart("WingNeckLink", Vector3.new(0.32, 0.34, 0.32), T.steel, Enum.Material.DiamondPlate, 1, 0.35)
-	neckLink.Shape = Enum.PartType.Cylinder
-	reg(neckLink, 0)
-	wingWeld(neckCollar, neckLink, CFrame.new(0.18, 0.16, 0.04) * CFrame.Angles(0, 0, math.pi / 2))
-
-	for _, s in ipairs({ -1, 1 }) do
-		local neckFin = newWingPart("WingNeckFin" .. s, Vector3.new(0.06, 0.24, 0.32), T.steel, Enum.Material.Metal, 1, 0.34)
-		reg(neckFin, 0)
-		wingWeld(neckLink, neckFin, CFrame.new(0.08, s * 0.18, 0.04))
-	end
-
-	local neckPort = newWingPart("WingNeckPort", Vector3.new(0.22, 0.2, 0.22), T.accent, Enum.Material.Neon, 1)
-	neckPort.Shape = Enum.PartType.Cylinder
-	reg(neckPort, 0.35)
-	wingWeld(neckLink, neckPort, CFrame.new(0.14, 0, 0))
-
-	local neckAttach = Instance.new("Attachment")
-	neckAttach.Name = "PackLinkAttach"
-	neckAttach.Position = Vector3.new(0.16, 0, 0)
-	neckAttach.Parent = neckLink
-	W.neckAttach = neckAttach
-	W.packPart = pack
-
-	local coreFrame = newWingPart("WingPackCoreFrame", Vector3.new(0.14, 1.05, 1.05), T.steel, Enum.Material.Metal, 1, 0.32)
-	coreFrame.Shape = Enum.PartType.Cylinder
-	reg(coreFrame, 0)
-	wingWeld(pack, coreFrame, CFrame.new(0, 0.12, 0.44) * CFrame.Angles(0, math.pi / 2, 0))
-
-	local core = newWingPart("WingPackCore", Vector3.new(0.12, 0.84, 0.84), T.accent, Enum.Material.Neon, 1)
-	core.Shape = Enum.PartType.Cylinder
-	reg(core, 0.35)
-	wingWeld(pack, core, CFrame.new(0, 0.12, 0.46) * CFrame.Angles(0, math.pi / 2, 0))
-
-	local spinner = newWingPart("WingPackSpinner", Vector3.new(0.2, 0.2, 0.2), T.dark, Enum.Material.Metal, 1)
-	reg(spinner)
-	W.spinBase = CFrame.new(0, 0.12, 0.54)
-	W.spinWeld = wingWeld(pack, spinner, W.spinBase)
-	for k = 0, 2 do
-		local bar = newWingPart("WingPackBar" .. k, Vector3.new(1.0, 0.07, 0.05), T.steel, Enum.Material.Metal, 1, 0.35)
-		reg(bar, 0)
-		wingWeld(spinner, bar, CFrame.Angles(0, 0, k * math.pi / 3))
-	end
-
-	local outerSpinner = newWingPart("WingPackOuterSpin", Vector3.new(0.2, 0.2, 0.2), T.dark, Enum.Material.Metal, 1)
-	reg(outerSpinner)
-	W.outerSpinBase = CFrame.new(0, 0.12, 0.51)
-	W.outerSpinWeld = wingWeld(pack, outerSpinner, W.outerSpinBase)
-	for k = 0, 3 do
-		local lug = newWingPart("WingPackLug" .. k, Vector3.new(0.16, 0.22, 0.08), T.steel, Enum.Material.Metal, 1, 0.32)
-		reg(lug, 0)
-		wingWeld(outerSpinner, lug, CFrame.Angles(0, 0, k * math.pi / 2) * CFrame.new(0, 0.52, 0))
-	end
-
-	for k = 1, 2 do
-		local vent = newWingPart("WingPackVent" .. k, Vector3.new(1.15, 0.08, 0.05), T.accent, Enum.Material.Neon, 1)
-		reg(vent, 0.35)
-		wingWeld(pack, vent, CFrame.new(0, -0.48 - k * 0.16, 0.46))
-	end
-
-	table.insert(W.thrusters, createThruster(pack, Vector3.new(0, -1.05, 0.34), 1.85, reg))
-
-	local sparks = Instance.new("ParticleEmitter")
-	sparks.Texture = "rbxasset://textures/particles/sparkles_main.dds"
-	sparks.Color = ColorSequence.new(T.accentBright, T.accent)
-	sparks.LightEmission = 0.45
-	sparks.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.75), NumberSequenceKeypoint.new(1, 0) })
-	sparks.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.2), NumberSequenceKeypoint.new(1, 1) })
-	sparks.Lifetime = NumberRange.new(0.4, 0.7)
-	sparks.Speed = NumberRange.new(0, 1)
-	sparks.SpreadAngle = Vector2.new(180, 180)
-	sparks.LockedToPart = false
-	sparks.Rate = 0
-	sparks.Enabled = false
-	sparks.Parent = pack
-	W.sparks = sparks
-
-	return W
-end
-
-local function fadeWings(toHidden, duration)
-	for _, W in ipairs(wings) do
-		for _, v in ipairs(W.visible) do
-			if v.part.Parent then
-				local goal = toHidden and 1 or v.target
-				TweenService:Create(v.part, TweenInfo.new(duration), { Transparency = goal }):Play()
-			end
-		end
-		if W.linkBeams then
-			for _, beam in ipairs(W.linkBeams) do
-				beam.Enabled = not toHidden
-			end
-		end
-	end
-end
-
-local function killWings()
-	for _, W in ipairs(wings) do
-		for _, p in ipairs(W.all) do
-			if p.Parent then p:Destroy() end
-		end
-	end
-	wings = {}
-	wingsShown = false
-	showAlpha = 0
-end
-
-local function buildWings(char, tors)
-	killWings()
-	local pack = createPack(char, tors)
-	local visor = createVisor(char)
-
-	if pack.neckAttach and visor.earAttach and pack.packPart then
-		local cable = Instance.new("Beam")
-		cable.Name = "VisorSteelCable"
-		cable.Attachment0 = visor.earAttach
-		cable.Attachment1 = pack.neckAttach
-		cable.Color = ColorSequence.new(MECHA_THEME.steel, MECHA_THEME.armor)
-		cable.Width0 = 0.18
-		cable.Width1 = 0.22
-		cable.CurveSize0 = -0.32
-		cable.CurveSize1 = 0.32
-		cable.FaceCamera = true
-		cable.Segments = 14
-		cable.Parent = pack.packPart
-
-		local energy = Instance.new("Beam")
-		energy.Name = "VisorEnergyLink"
-		energy.Attachment0 = visor.earAttach
-		energy.Attachment1 = pack.neckAttach
-		energy.Color = ColorSequence.new(MECHA_THEME.accentBright, MECHA_THEME.accent)
-		energy.Width0 = 0.05
-		energy.Width1 = 0.06
-		energy.LightEmission = 0.25
-		energy.Transparency = NumberSequence.new(0.35)
-		energy.CurveSize0 = -0.32
-		energy.CurveSize1 = 0.32
-		energy.FaceCamera = true
-		energy.Segments = 14
-		energy.Parent = pack.packPart
-
-		pack.linkBeams = { cable, energy }
-	end
-
-	wings = { createWing(char, tors, 1), createWing(char, tors, -1), pack, visor }
-	wingsChar = char
-	wingsShown = true
-	showAlpha = 0
-	flameIntensity = 0
-	flameHot = false
-	fadeWings(false, 0.45)
-end
-
-local function setFlameMode(hot)
-	for _, W in ipairs(wings) do
-		for _, T in ipairs(W.thrusters) do
-			T.flame.Color = hot and FLAME_OVERDRIVE or FLAME_NORMAL
-		end
-	end
-end
-
--- ===== Animation ปีก + แว่นตาแสงหมุน + ไอพ่น =====
-local function poseWings(dt)
-	local S = WING_SCALE
-	animTime += dt
-	local r = wingSpeedRatio
-	local d = dashBlend
-	local b = boostRatio
-	local uRaw = unfold
-	local u = (unfoldTarget == 1) and wingEaseOutBack(uRaw) or wingEase(uRaw)
-	local dashPower = math.max(d, b)
-
-	local isFlyingMode = (wingPhase == "on") and (uRaw > 0.3)
-	local isBackpack = (wingPhase == "backpack")
-	local flapFreq = 2.6 + 3.4 * r + 4.2 * b
-	local flapAmp = isFlyingMode and (math.rad(6.5) + r * math.rad(8.0) - d * math.rad(3)) or math.rad(1.6)
-	local bob = math.sin(animTime * flapFreq) * flapAmp
-	local bob2 = math.sin(animTime * flapFreq - 0.85) * (flapAmp * 1.25)
-	local shake = math.sin(animTime * 75) * math.rad(1.6) * b
-
-	local strobe = isFlyingMode and (0.5 + 0.5 * math.sin(animTime * 22)) or 0
-	local flickerGate = (isFlyingMode and (math.sin(animTime * 36) > 0.4)) and 1 or 0
-
-	showAlpha += ((wingsShown and 1 or 0) - showAlpha) * math.clamp(dt / 0.15, 0, 1)
-
-	local baseFlame = 0
-	if wingPhase == "on" and unfold > 0.45 then
-		baseFlame = 0.75 + 1.15 * r
-	end
-	local targetFlame = math.max(baseFlame, flameBoost)
-	flameIntensity += (targetFlame - flameIntensity) * math.clamp(15 * dt, 0, 1)
-	local I = flameIntensity
-	local active = wingsShown and I > 0.06
-
-	local hot = d > 0.35 or b > 0.05 or flameBoost > 2.4
-	if hot ~= flameHot then
-		flameHot = hot
-		setFlameMode(hot)
-	end
-
-	local motion = math.max(r * 0.8, d, b)
-	local gimbal = math.rad(90 - 80 * motion)
-	if wingPhase == "burst" then gimbal = math.rad(35) end
-	if isBackpack then gimbal = math.rad(90) end
-	local fanScale = isBackpack and 1.0 or math.clamp(1 - 0.18 * r + 0.22 * dashPower, 0.75, 1.2)
-	local trailOn = wingsShown and (wingPhase == "on") and (d > 0.2 or r > 0.65 or b > 0.08)
-	local bladeVis = showAlpha * math.clamp(uRaw * 1.6 - 0.2, 0, 1)
-
-	for _, W in ipairs(wings) do
-		if W.isVisor then
-			-- หมุนม่านตาแสงสแกน 2 ชั้น + โมดูลข้างหู
-			local eyeSpeed = isFlyingMode and (3.2 + 6 * b + 3 * d) or 1.8
-			if W.eyeSpinWeld then
-				W.eyeSpinWeld.C0 = W.eyeBase * CFrame.Angles(0, 0, animTime * eyeSpeed)
-			end
-			if W.eyeInnerWeld then
-				W.eyeInnerWeld.C0 = W.eyeBase * CFrame.Angles(0, 0, -animTime * (eyeSpeed * 1.4))
-			end
-			if W.earSpinWeld then
-				W.earSpinWeld.C0 = W.earSpinBase * CFrame.Angles(animTime * (eyeSpeed * 0.9), 0, 0)
-			end
-		elseif W.isPack then
-			if W.sparks then
-				W.sparks.Enabled = wingsShown and (wingPhase == "on") and (d > 0.12 or b > 0.08)
-				W.sparks.Rate = 240 * math.max(d, b * 1.6)
-			end
-			local spinSpeed = (isBackpack and I < 0.1) and 0.45 or (2.5 + 15 * b + 3.5 * I)
-			W.spinWeld.C0 = W.spinBase * CFrame.Angles(0, 0, animTime * spinSpeed)
-			if W.outerSpinWeld then
-				W.outerSpinWeld.C0 = W.outerSpinBase * CFrame.Angles(0, 0, -animTime * (spinSpeed * 0.65))
-			end
-		else
-			local s = W.side
-
-			local packTuck = (1 - u)
-			local flareOut = s * (0.16 * u + 0.14 * dashPower * u)
-			local baseOffset = W.shoulderBase * CFrame.new(-s * 0.18 * packTuck + flareOut, -0.05 * packTuck, 0.1 * packTuck)
-
-			local openLift = isBackpack and (math.rad(16) + bob) or (math.rad(34) + bob + dashPower * math.rad(8) + shake)
-			local openSweep = isBackpack and math.rad(14) or math.max(math.rad(2), math.rad(10) + r * math.rad(12) - dashPower * math.rad(12))
-			local lift = packTuck * math.rad(78) + u * openLift
-			local sweep = packTuck * math.rad(22) + u * openSweep
-			W.shoulderWeld.C0 = baseOffset
-				* CFrame.Angles(0, -s * sweep, 0)
-				* CFrame.Angles(0, 0, s * lift)
-
-			local openESweep = isBackpack and math.rad(10) or (math.rad(12) * (1 - 0.7 * dashPower))
-			local openELift = isBackpack and (math.rad(-22) + bob2) or (math.rad(-38) + dashPower * math.rad(12) + bob2 + shake)
-			local eSweep = packTuck * math.rad(16) + u * openESweep
-			local eLift = packTuck * math.rad(-148) + u * openELift
-			W.elbowWeld.C0 = CFrame.new(s * SEG1 * S, 0, 0)
-				* CFrame.Angles(0, -s * eSweep, 0)
-				* CFrame.Angles(0, 0, s * eLift)
-
-			for _, f in ipairs(W.fins) do
-				local fu = wingEase(math.clamp((uRaw - f.start) / 0.6, 0, 1))
-				local a = f.aClosed + (f.a * fanScale - f.aClosed) * fu
-				local dir = Vector3.new(s * math.cos(a), 0, math.sin(a))
-				local basePos = Vector3.new(s * f.t * f.segLen, f.yoff, 0)
-				f.weld.C0 = CFrame.fromMatrix(basePos + dir * (f.len / 2), dir, Vector3.yAxis)
-
-				local wave = 0.5 + 0.5 * math.sin(animTime * 9.5 - f.idx * 0.9)
-				local pulse = isFlyingMode and math.clamp(wave * 0.75 + strobe * 0.25 * ((f.idx % 2 == 0) and 1 or 0.35), 0, 1) or (0.35 * wave)
-
-				local edgeT = isFlyingMode and (0.32 + 0.42 * (1 - pulse) * (1 - b)) or 0.48
-				f.edge.Transparency = 1 - (1 - edgeT) * showAlpha
-				local flashBright = math.clamp(b * 0.7 + (flickerGate * 0.35 * ((f.idx % 2 == 1) and 1 or 0)), 0, 1)
-				f.edge.Color = f.accent:Lerp(f.accentBright, flashBright)
-
-				local bl = f.bladeBase * (0.25 + 0.75 * math.clamp(uRaw, 0, 1)) * (1 + 0.5 * b)
-				f.blade.Size = Vector3.new(bl, 0.08, f.bladeW)
-				f.bladeWeld.C0 = CFrame.new(f.len / 2 + bl / 2 - 0.2, 0, 0)
-				f.blade.Transparency = 1 - bladeVis
-			end
-		end
-
-		for _, T in ipairs(W.thrusters) do
-			T.gimbal.C0 = CFrame.new(T.offset) * CFrame.Angles(gimbal, 0, 0)
-			T.flame.Enabled = active
-			T.core.Enabled = active
-			T.smoke.Enabled = active and I > 0.25
-			if active then
-				T.flame.Rate = 150 * I * T.size
-				T.flame.Speed = NumberRange.new(34 + 28 * I, 48 + 38 * I)
-				T.flame.Lifetime = NumberRange.new(0.26 + 0.09 * I, 0.42 + 0.14 * I)
-				T.core.Rate = 95 * I * T.size
-				T.core.Speed = NumberRange.new(38 + 28 * I, 54 + 38 * I)
-				T.smoke.Rate = 18 * I
-				T.glow.Transparency = 1 - math.min(0.65, 0.25 + 0.3 * I)
-				T.glow.Size = Vector3.new(0.5, 0.5, 0.5) * T.size * FLAME_SCALE * (0.9 + 0.4 * I)
-			else
-				T.glow.Transparency = 1
-			end
-		end
-
-		if W.trails then
-			for _, tr in ipairs(W.trails) do
-				tr.Enabled = trailOn
-			end
-		end
-	end
-end
-
--- ================== ระบบบิน (physics) ==================
-local function startFlight()
-	if flying or not getParts() then return end
-	flying = true
-	velocity = Vector3.zero
-	hoverTime = 0
-	currentTilt = 0
-	spinCooldown = SPIN_INTERVAL
-	spinProgress = -1
-	jumpSpin = nil
-
-	humanoid.AutoRotate = true
-	humanoid.PlatformStand = true
-
-	attach = Instance.new("Attachment")
-	attach.Parent = rootPart
-
-	linearVel = Instance.new("LinearVelocity")
-	linearVel.Attachment0 = attach
-	linearVel.RelativeTo = Enum.ActuatorRelativeTo.World
-	linearVel.MaxForce = math.huge
-	linearVel.VectorVelocity = Vector3.zero
-	linearVel.Parent = rootPart
-
-	alignOri = Instance.new("AlignOrientation")
-	alignOri.Mode = Enum.OrientationAlignmentMode.OneAttachment
-	alignOri.Attachment0 = attach
-	alignOri.RigidityEnabled = false
-	alignOri.MaxTorque = math.huge
-	alignOri.Responsiveness = 25
-	alignOri.CFrame = rootPart.CFrame.Rotation
-	alignOri.Parent = rootPart
-end
-
-local function stopFlight()
-	if not flying then return end
-	flying = false
-	qHeld = false
-	boostSpeed = 0
-	spinProgress = -1
-	jumpSpin = nil
-	if holdFov then
-		holdFov = false
-		fovRelease(0.4)
-	end
-	if shaking and humanoid then
-		humanoid.CameraOffset = Vector3.zero
-		shaking = false
-	end
-	if linearVel then linearVel:Destroy() linearVel = nil end
-	if alignOri then alignOri:Destroy() alignOri = nil end
-	if attach then attach:Destroy() attach = nil end
-
-	getParts()
-	if rootPart then
-		rootPart.AssemblyAngularVelocity = Vector3.zero
-		local look = rootPart.CFrame.LookVector
-		local flat = Vector3.new(look.X, 0, look.Z)
-		if flat.Magnitude > 0.01 then
-			rootPart.CFrame = CFrame.lookAt(rootPart.Position, rootPart.Position + flat.Unit)
-		end
-	end
-	if humanoid then
-		humanoid.AutoRotate = true
-		humanoid.PlatformStand = false
-		humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
-	end
-end
-
--- ===== จังหวะ "ปิดโหมดปีก": ไอพ่นระเบิด แล้วตัวละครกระโดด =====
-local function onWingBurst()
-	flameBoost = 5.0
-	shockRing("ground")
-	fovPunch(14, 0.06, 0.5)
-
-	stopFlight()
-	task.delay(0.12, function()
-		if getParts() and humanoid.Health > 0 then
-			humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
-			rootPart.AssemblyLinearVelocity = Vector3.new(0, 64, 0)
-		end
-	end)
-end
-
--- ===== กด Q: พุ่งทะยาน + ไฟร้อนแรง (ค้างไว้เพื่อเร่งต่อ) =====
-local function doWingDash()
-	if not wingsEnabled or wingPhase ~= "on" or not flying then return end
-	local cam = workspace.CurrentCamera
-	if not cam then return end
-
-	local dir = cam.CFrame.LookVector
-	qHeld = true
-	boostDir = dir
-	sonicFired = false
-
-	if os.clock() >= dashReadyAt then
-		dashReadyAt = os.clock() + DASH_COOLDOWN
-		dashDirLast = dir
-		dashState = { t = 0, dur = DASH_TIME, speed = DASH_SPEED, dir = dir }
-		launchState = nil
-		flameBoost = 5.5
-		shockRing("dash", dir)
-		fovPunch(26, 0.08, 0.55)
-	end
-end
-
--- ===== เปิด / ปิด โหมดปีก =====
-local function enableWings()
-	if wingsEnabled then return end
-	if not getParts() or humanoid.Health <= 0 then return end
-	wingsEnabled = true
-
-	if wingPhase == "backpack" and #wings > 0 and wingsChar == character then
-		wingPhase = "on"
-		wingsShown = true
-	end
-
-	if not flying then startFlight() end
-
-	launchState = { t = 0, delay = 0.22, vy = LAUNCH_POWER, k = 3.4, fired = false }
-	dashState = nil
-	flameBoost = math.max(flameBoost, 2.8)
-
-	if dashConn then dashConn:Disconnect() end
-	dashConn = UserInputService.InputBegan:Connect(function(input, processed)
-		if processed then return end
-		if input.KeyCode == DASH_KEY then
-			doWingDash()
-		end
-	end)
-end
-
-local function disableWings()
-	if not wingsEnabled then return end
-	wingsEnabled = false
-
-	if dashConn then
-		dashConn:Disconnect()
-		dashConn = nil
-	end
-	qHeld = false
-	dashState = nil
-	launchState = nil
-
-	if wingPhase == "on" and #wings > 0 then
-		wingPhase = "folding"
-	else
-		wingPhase = "off"
-		stopFlight()
-	end
-end
-
--- ===== กด R: โหมดกระเป๋าปีกค้างคาวกางแนวนอนติดหลัง =====
-local function toggleBackpack()
-	if not getParts() or humanoid.Health <= 0 then return end
-
-	if wingsEnabled then
-		wingsEnabled = false
-		if dashConn then
-			dashConn:Disconnect()
-			dashConn = nil
-		end
-		qHeld = false
-		dashState = nil
-		launchState = nil
-		flameBoost = 0
-		stopFlight()
-		wingPhase = "backpack"
-		unfoldTarget = 1
-		wingsShown = true
-
-	elseif wingPhase == "backpack" then
-		wingPhase = "off"
-		unfoldTarget = 0
-		wingsShown = false
-		fadeWings(true, 0.35)
-		task.delay(0.4, function()
-			if wingPhase == "off" and not wingsEnabled then
-				killWings()
-			end
-		end)
-
-	else
-		if #wings == 0 or wingsChar ~= character then
-			buildWings(character, torso)
-			unfold = 0
-		end
-		wingPhase = "backpack"
-		unfoldTarget = 1
-		wingsShown = true
-		flameBoost = 0
-		flameIntensity = 0
-	end
-end
-
-local function resetAll()
-	wingsEnabled = false
-	if dashConn then
-		dashConn:Disconnect()
-		dashConn = nil
-	end
-	dashState = nil
-	launchState = nil
-	flying = false
-	spinProgress = -1
-	jumpSpin = nil
-	jumpsUsed = 0
-	if humanoid then
-		humanoid.AutoRotate = true
-	end
-	linearVel, alignOri, attach = nil, nil, nil
-	killWings()
-	wingPhase = "off"
-	unfold, unfoldTarget = 0, 0
-	wingSpeedRatio, dashBlend, flameBoost, flameIntensity = 0, 0, 0, 0
-	qHeld, boostSpeed, boostRatio = false, 0, 0
-	if holdFov then
-		holdFov = false
-		fovRelease(0.4)
-	end
-	if shaking and humanoid then
-		humanoid.CameraOffset = Vector3.zero
-	end
-	shaking = false
-end
-
--- ================== Super Jump + Double Jump + หมุนตัว ตอนกางปีกในโหมดกระเป๋า (R) ==================
-UserInputService.JumpRequest:Connect(function()
-	if wingPhase ~= "backpack" or wingsEnabled or flying then return end
-	if os.clock() < superJumpReadyAt then return end
-	if not getParts() or humanoid.Health <= 0 then return end
-
-	local onGround = humanoid.FloorMaterial ~= Enum.Material.Air
-	local power
-	if onGround then
-		jumpsUsed = 1
-		power = SUPER_JUMP_POWER
-	elseif jumpsUsed < 2 then
-		jumpsUsed = 2
-		power = DOUBLE_JUMP_POWER
-	else
-		return
-	end
-
-	superJumpReadyAt = os.clock() + 0.25
-	flameBoost = 4.8
-	shockRing("ground")
-	fovPunch(12, 0.08, 0.45)
-
-	humanoid.AutoRotate = false
-	jumpSpin = { t = 0, dur = JUMP_SPIN_DURATION, lastAngle = 0 }
-
-	task.defer(function()
-		if rootPart and rootPart.Parent then
-			local v = rootPart.AssemblyLinearVelocity
-			rootPart.AssemblyLinearVelocity = Vector3.new(v.X * 1.15, power, v.Z * 1.15)
-		end
-	end)
-end)
-
--- ================== ลูปหลัก ==================
-RunService.RenderStepped:Connect(function(dt)
-	getParts()
-	local char = character
-	local alive = humanoid ~= nil and humanoid.Health > 0 and torso ~= nil and rootPart ~= nil
-
-	if (#wings > 0 and wingsChar ~= char) or (not alive and (wingsEnabled or flying or #wings > 0)) then
-		resetAll()
-	end
-	if not alive then return end
-
-	-- รีเซ็ตจำนวนการกระโดดเมื่อแตะพื้น (สำหรับ Double Jump)
-	if humanoid.FloorMaterial ~= Enum.Material.Air and not jumpSpin then
-		jumpsUsed = 0
-	end
-
-	-- หมุนตัว 360° ตอนกระโดด Super Jump / Double Jump
-	if jumpSpin and not flying then
-		jumpSpin.t += dt
-		local p = math.clamp(jumpSpin.t / jumpSpin.dur, 0, 1)
-		local angle = wingEase(p) * math.pi * 2
-		local delta = angle - jumpSpin.lastAngle
-		jumpSpin.lastAngle = angle
-		rootPart.CFrame = rootPart.CFrame * CFrame.Angles(0, delta, 0)
-		if p >= 1 then
-			jumpSpin = nil
-			humanoid.AutoRotate = true
-		end
-	end
-
-	-- สถานะปีก
-	if wingsEnabled then
-		if wingPhase ~= "on" or #wings == 0 then
-			buildWings(char, torso)
-			wingPhase = "on"
-			unfold = 0
-		end
-		unfoldTarget = 1
-	end
-
-	if wingPhase == "backpack" then
-		unfoldTarget = 1
-		wingsShown = true
-	elseif wingPhase == "folding" then
-		unfoldTarget = 0
-		if unfold <= 0 then
-			wingPhase = "burst"
-			burstT = 0
-			burstFaded = false
-			onWingBurst()
-		end
-	elseif wingPhase == "burst" then
-		unfoldTarget = 0
-		burstT += dt
-		if burstT > 0.6 and not burstFaded then
-			burstFaded = true
-			fadeWings(true, 0.4)
-			wingsShown = false
-		end
-		if burstT > 1.1 then
-			killWings()
-			wingPhase = "off"
-		end
-	elseif wingPhase == "off" then
-		unfoldTarget = 0
-	end
-
-	-- กาง/พับปีก
-	local rate = (unfoldTarget == 1) and (dt / 0.85) or (dt / 0.7)
-	if unfold < unfoldTarget then
-		unfold = math.min(unfoldTarget, unfold + rate)
-	elseif unfold > unfoldTarget then
-		unfold = math.max(unfoldTarget, unfold - rate)
-	end
-
-	-- ===== Q ค้าง = เร่งคันเร่ง =====
-	local cam = workspace.CurrentCamera
-	if qHeld and not (wingsEnabled and flying and UserInputService:IsKeyDown(DASH_KEY)) then
-		qHeld = false
-	end
-	if qHeld and cam then
-		local newDir = boostDir:Lerp(cam.CFrame.LookVector, math.clamp(3.5 * dt, 0, 1))
-		if newDir.Magnitude > 0.01 then boostDir = newDir.Unit end
-		boostSpeed = math.min(BOOST_MAX, boostSpeed + BOOST_ACCEL * dt)
-		dashDirLast = boostDir
-	else
-		boostSpeed = boostSpeed * math.exp(-3.5 * dt)
-		if boostSpeed < 1 then boostSpeed = 0 end
-	end
-	boostRatio = boostSpeed / BOOST_MAX
-
-	-- ไฟไอพ่นพิเศษ (พุ่ง/เร่ง/ระเบิด/Super Jump/Double Jump)
-	if dashState then flameBoost = math.max(flameBoost, 5.2) end
-	if qHeld then flameBoost = math.max(flameBoost, 4.5 + 2.5 * boostRatio) end
-	if boostRatio > 0.05 then flameBoost = math.max(flameBoost, 3.8 + 2.2 * boostRatio) end
-	if launchState and launchState.t < launchState.delay then flameBoost = math.max(flameBoost, 2.8) end
-	flameBoost = math.max(0, flameBoost - 2.4 * dt)
-
-	-- กล้อง: FOV ถ่างค้างไว้ตอนเร่ง + ภาพสั่นตามความเร็ว
-	if boostRatio > 0.35 and not holdFov then
-		holdFov = true
-		fovTo(36, 0.7)
-	elseif boostRatio < 0.1 and holdFov then
-		holdFov = false
-		fovRelease(0.6)
-	end
-	if boostRatio > 0.02 then
-		humanoid.CameraOffset = Vector3.new(math.random() - 0.5, math.random() - 0.5, 0) * 0.45 * boostRatio
-		shaking = true
-	elseif shaking then
-		humanoid.CameraOffset = Vector3.zero
-		shaking = false
-	end
-
-	-- ถึงความเร็วสูงสุด -> คลื่นกระแทกความเร็วเสียง
-	if boostRatio >= 0.95 and not sonicFired then
-		sonicFired = true
-		shockRing("dash", boostDir)
-		flameBoost = 6.5
-	elseif boostRatio < 0.5 then
-		sonicFired = false
-	end
-
-	-- แรงเสริม (พุ่งขึ้น / พุ่งทะยาน / คันเร่ง)
-	local boostVec = boostDir * boostSpeed
-	if launchState then
-		launchState.t += dt
-		if launchState.t >= launchState.delay then
-			if not launchState.fired then
-				launchState.fired = true
-				shockRing("ground")
-				fovPunch(16, 0.1, 0.6)
-				flameBoost = math.max(flameBoost, 4.4)
-			end
-			local tt = launchState.t - launchState.delay
-			boostVec += Vector3.new(0, launchState.vy * math.exp(-launchState.k * tt), 0)
-			if tt > 1.8 then launchState = nil end
-		end
-	end
-	if dashState then
-		dashState.t += dt
-		local a = 1 - dashState.t / dashState.dur
-		if a <= 0 then
-			dashState = nil
-		else
-			boostVec += dashState.dir * dashState.speed * a * a
-		end
-	end
-
-	local dTarget = (dashState or boostRatio > 0.05) and 1 or 0
-	dashBlend += (dTarget - dashBlend) * math.clamp((dTarget == 1 and 16 or 5) * dt, 0, 1)
-
-	-- บิน
-	if flying and linearVel and alignOri then
+	if flying and linearVel and alignOri and cam then
 		local look = cam.CFrame.LookVector
 		local right = cam.CFrame.RightVector
 
